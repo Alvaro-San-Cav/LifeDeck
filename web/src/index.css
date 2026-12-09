@@ -1,0 +1,1192 @@
+@import 'tailwindcss';
+@import '@fontsource/chakra-petch/latin-500.css';
+@import '@fontsource/chakra-petch/latin-600.css';
+@import '@fontsource/chakra-petch/latin-700.css';
+@import '@fontsource/chakra-petch/latin-ext-500.css';
+@import '@fontsource/chakra-petch/latin-ext-600.css';
+@import '@fontsource/chakra-petch/latin-ext-700.css';
+@import '@fontsource-variable/jetbrains-mono/wght.css';
+
+/* `dark:` sigue al tema efectivo (data-theme en <html>, ver src/lib/theme.ts). */
+@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+
+/*
+ * Tokens — estética cyberpunk / terminal hacker.
+ * Fondo casi negro, superficies azul noche, bordes finos, acento cian neón; magenta = peligro,
+ * amarillo = aviso, verde = éxito. Esquinas casi rectas (los radios de Tailwind se redefinen aquí,
+ * así `rounded-xl`/`rounded-2xl` en toda la app quedan "cortados"). El color de cada hábito/meta
+ * viene del catálogo (lib/iconCatalog.ts). Usa siempre estos tokens, no colores de Tailwind.
+ */
+@theme {
+  --color-bg: #eef1f5;
+  --color-surface: #ffffff;
+  --color-surface-2: #e6eaf0;
+  --color-border: #cfd6e0;
+  --color-text: #0b1220;
+  --color-muted: #55627a;
+  --color-subtle: #95a1b5;
+  --color-accent: #0090a8;
+  --color-on-accent: #ffffff;
+  --color-accent-2: #d1155a;
+  --color-success: #00a86b;
+  --color-warning: #b58900;
+  --color-danger: #d1155a;
+  --glow: 0 0 0 transparent;
+
+  --font-sans: 'Chakra Petch', -apple-system, BlinkMacSystemFont, system-ui, 'Segoe UI', Roboto, sans-serif;
+  --font-display: 'Chakra Petch', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+
+  --radius-sm: 1px;
+  --radius-md: 2px;
+  --radius-lg: 3px;
+  --radius-xl: 3px;
+  --radius-2xl: 4px;
+  --radius-3xl: 6px;
+
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:root[data-theme='dark'] {
+  --color-bg: #07080c;
+  --color-surface: #0c1018;
+  --color-surface-2: #141a26;
+  --color-border: #1f2a3c;
+  --color-text: #e4f1ff;
+  --color-muted: #7f8ea8;
+  --color-subtle: #475369;
+  --color-accent: #00f0ff;
+  --color-on-accent: #00161a;
+  --color-accent-2: #ff2a6d;
+  --color-success: #00ff9c;
+  --color-warning: #fcee0a;
+  --color-danger: #ff2a6d;
+  --glow: 0 0 12px rgb(var(--acc-rgb) / 0.45);
+  --acc-rgb: 0 240 255;
+  color-scheme: dark;
+}
+
+:root {
+  color-scheme: light;
+  --acc-rgb: 0 144 168;
+}
+
+/*
+ * Acento elegible en Ajustes (data-accent en <html>, ver lib/theme.ts).
+ * --acc-rgb alimenta rejilla, brillos y barrido del fondo.
+ */
+:root[data-accent='terminal'] {
+  --color-accent: #0a8f3c;
+  --acc-rgb: 10 143 60;
+  --color-accent-2: #b58900;
+}
+:root[data-theme='dark'][data-accent='terminal'] {
+  --color-accent: #33ff66;
+  --acc-rgb: 51 255 102;
+  --color-on-accent: #001a08;
+  --color-accent-2: #fcee0a;
+}
+:root[data-accent='amber'] {
+  --color-accent: #a68a00;
+  --acc-rgb: 166 138 0;
+  --color-on-accent: #ffffff;
+}
+:root[data-theme='dark'][data-accent='amber'] {
+  --color-accent: #fcee0a;
+  --acc-rgb: 252 238 10;
+  --color-on-accent: #1a1600;
+  --color-accent-2: #ff2a6d;
+}
+:root[data-accent='magenta'] {
+  --color-accent: #d1155a;
+  --acc-rgb: 209 21 90;
+  --color-accent-2: #0090a8;
+}
+:root[data-theme='dark'][data-accent='magenta'] {
+  --color-accent: #ff2a6d;
+  --acc-rgb: 255 42 109;
+  --color-on-accent: #1a0009;
+  --color-accent-2: #00f0ff;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+html {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  font-weight: 500;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: none;
+}
+
+/*
+ * Fondo vivo (solo en oscuro): rejilla en dos niveles que deriva despacio (menor de 32 px, mayor de
+ * 128 px con un nodo en cada cruce) y, en .fx-layer (montado en App), halo de acento que respira,
+ * barridos de escaneo, lluvia de datos, glitch, viñeta y grano. Todo con transform/opacity para no
+ * repintar; se apaga con animaciones reducidas (data-motion).
+ */
+:root[data-theme='dark'] body::before {
+  content: '';
+  position: fixed;
+  inset: -128px;
+  z-index: -1;
+  pointer-events: none;
+  background-image:
+    radial-gradient(circle at 1px 1px, rgb(var(--acc-rgb) / 0.38) 1.2px, transparent 2.2px),
+    linear-gradient(rgb(var(--acc-rgb) / 0.06) 1px, transparent 1px),
+    linear-gradient(90deg, rgb(var(--acc-rgb) / 0.06) 1px, transparent 1px),
+    linear-gradient(rgb(var(--acc-rgb) / 0.028) 1px, transparent 1px),
+    linear-gradient(90deg, rgb(var(--acc-rgb) / 0.028) 1px, transparent 1px);
+  background-size:
+    128px 128px,
+    128px 128px,
+    128px 128px,
+    32px 32px,
+    32px 32px;
+  animation: grid-drift 480s linear infinite;
+  will-change: transform;
+}
+/* Se desplaza un módulo mayor entero (128 px) por ciclo: bucle sin saltos. */
+@keyframes grid-drift {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(128px, 128px, 0);
+  }
+}
+/*
+ * Barrido de escaneo. Montaje pensado para Safari iOS (antes se rompía allí):
+ *  - Capa propia .fx-layer: fija, a pantalla completa, recortada (overflow hidden) y aislada
+ *    (contain + isolation), por debajo del contenido pero dentro del marco de la app (sin z-index negativo).
+ *  - .fx-sweep mide lo mismo que la capa y se desplaza en % de SU alto (-100% → 100%): nada de vh,
+ *    que en iOS cambia con la barra de Safari y deja la animación a saltos.
+ *  - Solo transform (sin opacidad animada ni blend): una capa compuesta en GPU que no repinta la página.
+ *  - La franja va dibujada al final del degradado, con una línea fina brillante en el borde.
+ */
+.fx-layer {
+  display: none;
+}
+:root[data-theme='dark'] .fx-layer {
+  display: block;
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  contain: strict;
+  isolation: isolate;
+}
+/* Halo de acento arriba que respira despacio (solo opacidad). */
+.fx-halo {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse 75% 48% at 50% 0%, rgb(var(--acc-rgb) / 0.11), transparent 70%);
+  animation: halo-breathe 11s ease-in-out infinite;
+}
+@keyframes halo-breathe {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+/* Los barridos se desvanecen hacia los lados: no tiran una raya dura de borde a borde. */
+.fx-sweep,
+.fx-beam {
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 16%, #000 84%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 16%, #000 84%, transparent);
+}
+.fx-sweep {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    transparent 80%,
+    rgb(var(--acc-rgb) / 0.025) 91%,
+    rgb(var(--acc-rgb) / 0.06) 99.3%,
+    rgb(var(--acc-rgb) / 0.2) 99.75%,
+    transparent 100%
+  );
+  transform: translate3d(0, -100%, 0);
+  animation: sweep 9s linear infinite;
+  will-change: transform;
+  -webkit-backface-visibility: hidden;
+  backface-visibility: hidden;
+}
+/* Barrido continuo: tres franjas desfasadas 1/3 de ciclo, siempre hay una cruzando la pantalla. */
+@keyframes sweep {
+  from {
+    transform: translate3d(0, -100%, 0);
+  }
+  to {
+    transform: translate3d(0, 100%, 0);
+  }
+}
+/* Las dos franjas de apoyo, más tenues: una manda y las otras acompañan. */
+.fx-sweep-2 {
+  animation-delay: -3s;
+  opacity: 0.55;
+}
+.fx-sweep-3 {
+  animation-delay: -6s;
+  opacity: 0.35;
+}
+/*
+ * Más capas de terminal (mismas reglas: solo transform/opacity, una capa GPU cada una, dentro de .fx-layer):
+ *  - .fx-beam: haz fino y brillante que baja rápido con estela (lectura de terminal).
+ *  - .fx-vsweep: barrido vertical lento de izquierda a derecha.
+ *  - .fx-glitch: bandas horizontales que saltan de sitio a golpes (steps) y se encienden un instante.
+ *  - .fx-rain: columnas de "datos" (guiones) que caen despacio.
+ */
+.fx-beam {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    transparent 88%,
+    rgb(var(--acc-rgb) / 0.04) 97%,
+    rgb(var(--acc-rgb) / 0.3) 99.6%,
+    rgb(255 255 255 / 0.4) 99.8%,
+    transparent 100%
+  );
+  transform: translate3d(0, -100%, 0);
+  animation: sweep 4.3s cubic-bezier(0.55, 0.05, 0.45, 0.95) infinite;
+  animation-delay: -1.2s;
+  will-change: transform;
+}
+/* Barrido lateral: una línea fina con estela corta (antes era una banda ancha que se veía como un bloque). */
+.fx-vsweep {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    transparent 93%,
+    rgb(var(--acc-rgb) / 0.02) 97.5%,
+    rgb(var(--acc-rgb) / 0.06) 99.6%,
+    rgb(var(--acc-rgb) / 0.16) 99.85%,
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(180deg, transparent, #000 20%, #000 80%, transparent);
+  mask-image: linear-gradient(180deg, transparent, #000 20%, #000 80%, transparent);
+  transform: translate3d(-100%, 0, 0);
+  animation: vsweep 18s linear infinite;
+  will-change: transform;
+}
+@keyframes vsweep {
+  from {
+    transform: translate3d(-100%, 0, 0);
+  }
+  to {
+    transform: translate3d(100%, 0, 0);
+  }
+}
+.fx-glitch {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 100%;
+  background:
+    linear-gradient(rgb(var(--acc-rgb) / 0.16), rgb(var(--acc-rgb) / 0.16)) 0 12% / 100% 2px no-repeat,
+    linear-gradient(color-mix(in srgb, var(--color-accent-2) 22%, transparent), color-mix(in srgb, var(--color-accent-2) 22%, transparent)) 18% 47% / 64% 3px no-repeat,
+    linear-gradient(rgb(var(--acc-rgb) / 0.1), rgb(var(--acc-rgb) / 0.1)) 0 81% / 100% 1px no-repeat;
+  opacity: 0;
+  animation: glitch-jump 7s steps(1, end) infinite;
+  will-change: transform, opacity;
+}
+.fx-glitch-2 {
+  animation-duration: 11s;
+  animation-delay: -4s;
+}
+@keyframes glitch-jump {
+  0%,
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0);
+  }
+  41% {
+    opacity: 1;
+    transform: translate3d(-6px, 8%, 0);
+  }
+  42% {
+    opacity: 0.6;
+    transform: translate3d(5px, 31%, 0);
+  }
+  43% {
+    opacity: 1;
+    transform: translate3d(0, -14%, 0);
+  }
+  44% {
+    opacity: 0;
+  }
+  78% {
+    opacity: 0.8;
+    transform: translate3d(3px, 22%, 0);
+  }
+  79% {
+    opacity: 0;
+  }
+}
+.fx-rain {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  overflow: hidden;
+  opacity: 0.5;
+  -webkit-mask-image: linear-gradient(180deg, transparent, #000 25%, #000 75%, transparent);
+  mask-image: linear-gradient(180deg, transparent, #000 25%, #000 75%, transparent);
+}
+/* El patrón mide 40 px y se mueve exactamente 40 px por ciclo: bucle sin saltos. */
+.fx-rain::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -40px;
+  bottom: 0;
+  background: repeating-linear-gradient(
+    180deg,
+    rgb(var(--acc-rgb) / 0.06) 0 2px,
+    rgb(var(--acc-rgb) / 0.16) 2px 5px,
+    rgb(var(--acc-rgb) / 0.42) 5px 7px,
+    transparent 7px 14px,
+    rgb(var(--acc-rgb) / 0.12) 14px 16px,
+    transparent 16px 40px
+  );
+  animation: rain 1.6s linear infinite;
+  will-change: transform;
+}
+.fx-rain-1 {
+  left: 7%;
+}
+.fx-rain-2 {
+  left: 31%;
+  opacity: 0.3;
+}
+.fx-rain-2::before {
+  animation-duration: 2.4s;
+}
+.fx-rain-3 {
+  left: 64%;
+  opacity: 0.4;
+}
+.fx-rain-3::before {
+  animation-duration: 1.9s;
+}
+.fx-rain-4 {
+  left: 92%;
+  opacity: 0.25;
+}
+.fx-rain-4::before {
+  animation-duration: 2.8s;
+}
+.fx-rain-5 {
+  left: 19%;
+  opacity: 0.2;
+}
+.fx-rain-5::before {
+  animation-duration: 3.4s;
+}
+.fx-rain-6 {
+  left: 79%;
+  opacity: 0.35;
+}
+.fx-rain-6::before {
+  animation-duration: 2.1s;
+}
+/* Viñeta: oscurece bordes y parte baja para dar profundidad (estática). */
+.fx-vignette {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse 115% 90% at 50% 28%, transparent 52%, rgb(0 0 0 / 0.42) 100%);
+}
+/* Grano de pantalla: una textura de ruido que salta de sitio a golpes (solo transform). */
+.fx-grain {
+  position: absolute;
+  inset: -24px;
+  opacity: 0.05;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  animation: grain 0.8s steps(4) infinite;
+  will-change: transform;
+}
+@keyframes grain {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  25% {
+    transform: translate3d(-12px, 8px, 0);
+  }
+  50% {
+    transform: translate3d(9px, -14px, 0);
+  }
+  75% {
+    transform: translate3d(-5px, 13px, 0);
+  }
+}
+@keyframes rain {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(0, 40px, 0);
+  }
+}
+/* Parpadeo muy leve del monitor. */
+@keyframes flicker {
+  0%,
+  92%,
+  100% {
+    opacity: 1;
+  }
+  93% {
+    opacity: 0.92;
+  }
+  94% {
+    opacity: 1;
+  }
+  96% {
+    opacity: 0.95;
+  }
+}
+:root[data-theme='dark'] body::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 100;
+  background: repeating-linear-gradient(0deg, rgb(0 0 0 / 0.18) 0 1px, transparent 1px 3px);
+  mix-blend-mode: multiply;
+  animation: flicker 16s steps(1) infinite;
+}
+/*
+ * Safari iOS: el overlay fijo a pantalla completa con mix-blend-mode + animación de opacidad obliga
+ * a recomponer toda la página (bandas, saltos al hacer scroll, parpadeo). Allí: sin blend ni
+ * parpadeo, capa propia, líneas alineadas a píxel físico y el fondo sin animar.
+ */
+@supports (-webkit-touch-callout: none) {
+  :root[data-theme='dark'] body::after {
+    mix-blend-mode: normal;
+    animation: none;
+    background: repeating-linear-gradient(0deg, rgb(0 0 0 / 0.14) 0 1px, transparent 1px 3px);
+    transform: translateZ(0);
+    -webkit-backface-visibility: hidden;
+  }
+  :root[data-theme='dark'] body::before {
+    animation: none;
+    inset: 0;
+  }
+}
+
+/* Evita zoom de iOS al enfocar inputs (<16px dispara zoom). */
+input,
+select,
+textarea {
+  font-size: 16px;
+  font-family: inherit;
+}
+
+::selection {
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+/*
+ * Foco visible con teclado (teclado externo, VoiceOver, Switch Control). Con el dedo no aparece.
+ * Desplazado hacia dentro: las esquinas cortadas (clip-path de .cut / .cut-sm) recortarían un
+ * contorno exterior. En @layer base para que cualquier utilidad outline-* de un componente gane.
+ */
+@layer base {
+  :where(a, button, summary, select, [role='button'], [role='radio'], [role='switch'], [role='tab'], [role='checkbox'], [tabindex]:not([tabindex='-1'])):focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: -2px;
+  }
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top);
+}
+/* Barra de pestañas: baja (como las nativas), pero con ~14px de reserva en iPhone con Face ID
+   (inset 34px) para que las etiquetas no queden bajo el indicador de inicio. */
+.tabbar {
+  padding-bottom: max(calc(env(safe-area-inset-bottom) - 20px), 0px);
+}
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+/* ---------- Utilidades cyberpunk ---------- */
+
+/* Esquinas cortadas (arriba-derecha y abajo-izquierda). --cut controla el tamaño. */
+.cut {
+  --cut: 10px;
+  clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, var(--cut) 100%, 0 calc(100% - var(--cut)));
+}
+.cut-sm {
+  --cut: 6px;
+  clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, var(--cut) 100%, 0 calc(100% - var(--cut)));
+}
+/* Solo esquina superior derecha (cabeceras, pestañas). */
+.cut-tr {
+  --cut: 12px;
+  clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, 0 100%);
+}
+
+/* Panel con borde fino, "muesca" de acento arriba a la izquierda y escuadra abajo a la derecha. */
+.panel {
+  position: relative;
+  background: var(--color-surface);
+  box-shadow: inset 0 0 0 1px var(--color-border);
+}
+.panel::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 14px;
+  height: 2px;
+  background: var(--color-accent);
+  box-shadow: var(--glow);
+}
+.panel::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 10px;
+  height: 10px;
+  pointer-events: none;
+  opacity: 0.55;
+  background:
+    linear-gradient(var(--color-accent), var(--color-accent)) right bottom / 10px 1.5px no-repeat,
+    linear-gradient(var(--color-accent), var(--color-accent)) right bottom / 1.5px 10px no-repeat;
+}
+
+/* Etiqueta tipo terminal: mono, mayúsculas, tracking amplio. */
+.hud {
+  font-family: var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  font-weight: 600;
+}
+
+.glow-text {
+  text-shadow: 0 0 10px color-mix(in srgb, currentColor 55%, transparent);
+}
+.glow-box {
+  box-shadow: var(--glow);
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Parpadeo de cursor de terminal. */
+@keyframes blink {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0;
+  }
+}
+.cursor::after {
+  content: '_';
+  margin-left: 2px;
+  color: var(--color-accent);
+  animation: blink 1.1s steps(1) infinite;
+}
+
+@keyframes sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+/* Entrada con pequeño "glitch" horizontal. */
+@keyframes glitch-in {
+  0% {
+    opacity: 0;
+    transform: translateX(-4px);
+    filter: hue-rotate(40deg);
+  }
+  40% {
+    opacity: 1;
+    transform: translateX(2px);
+  }
+  70% {
+    transform: translateX(-1px);
+  }
+  100% {
+    transform: none;
+    filter: none;
+  }
+}
+.animate-sheet-in {
+  animation: sheet-in 300ms var(--ease-out-soft);
+}
+.animate-fade-in {
+  animation: fade-in 200ms ease-out;
+}
+.animate-glitch-in {
+  animation: glitch-in 260ms ease-out;
+}
+
+/* Respuesta táctil: todo lo pulsable se "hunde" un poco y destella. */
+.press {
+  transition:
+    transform 120ms var(--ease-out-soft),
+    filter 120ms ease-out,
+    opacity 120ms ease-out,
+    background-color 120ms ease-out;
+}
+.press:active {
+  transform: scale(0.965);
+  filter: brightness(1.25);
+}
+/* Enlaces pulsables (pestañas, chips): sin menú de vista previa de iOS al mantener ni selección de texto. */
+a.press,
+.tabbar a {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Destello al completar (check, guardar…). */
+@keyframes pulse-ring {
+  0% {
+    box-shadow: 0 0 0 0 rgb(var(--acc-rgb) / 0.6);
+  }
+  100% {
+    box-shadow: 0 0 0 14px rgb(var(--acc-rgb) / 0);
+  }
+}
+.animate-pulse-ring {
+  animation: pulse-ring 520ms ease-out;
+}
+
+/*
+ * Entrada de página. Solo opacity + transform (compuesto en GPU): en Safari iOS animar clip-path o
+ * text-shadow de toda la página repinta cada frame, se salta la animación y tapa el descifrado del
+ * título. El "glitch" RGB va solo en el título (.title-glitch), que es pequeño.
+ */
+@keyframes page-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  60% {
+    opacity: 1;
+    transform: translate3d(1px, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+.animate-page-in {
+  /* Sin fill-mode: al acabar no queda transform (rompería los Sheet fixed de dentro). */
+  animation: page-in 300ms var(--ease-out-soft);
+}
+
+/* Glitch del título al entrar: desplazamiento RGB corto. */
+@keyframes title-glitch {
+  0%,
+  100% {
+    text-shadow: none;
+    transform: translate3d(0, 0, 0);
+  }
+  15% {
+    text-shadow:
+      -3px 0 rgb(255 42 109 / 0.75),
+      3px 0 rgb(var(--acc-rgb) / 0.75);
+    transform: translate3d(-2px, 0, 0);
+  }
+  35% {
+    text-shadow:
+      2px 0 rgb(255 42 109 / 0.6),
+      -2px 0 rgb(var(--acc-rgb) / 0.6);
+    transform: translate3d(1px, 0, 0);
+  }
+  55% {
+    text-shadow: none;
+    transform: translate3d(0, 0, 0);
+  }
+}
+.title-glitch {
+  display: inline-block;
+  animation: title-glitch 520ms steps(1, end);
+}
+
+/* Lista que entra en cascada: cada hijo con --i como índice. */
+@keyframes row-in {
+  from {
+    opacity: 0;
+    transform: translate3d(-8px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.stagger > * {
+  animation: row-in 280ms var(--ease-out-soft) both;
+}
+.stagger > *:nth-child(2) { animation-delay: 30ms; }
+.stagger > *:nth-child(3) { animation-delay: 60ms; }
+.stagger > *:nth-child(4) { animation-delay: 90ms; }
+.stagger > *:nth-child(5) { animation-delay: 120ms; }
+.stagger > *:nth-child(6) { animation-delay: 150ms; }
+.stagger > *:nth-child(7) { animation-delay: 180ms; }
+.stagger > *:nth-child(n + 8) { animation-delay: 210ms; }
+
+/* Indicador de pestaña activa: barra que se expande. */
+@keyframes tab-bar-in {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+.animate-tab-in {
+  animation: tab-bar-in 240ms var(--ease-out-soft);
+}
+
+/* Animaciones reducidas: Ajustes › Apariencia › Animaciones (lib/theme.ts → data-motion). */
+:root[data-motion='reduced'] .fx-layer > *,
+:root[data-motion='reduced'] .fx-rain::before {
+  display: none;
+}
+/* Una sola iteración: con duración 1ms, un bucle infinito parpadearía a cada frame. */
+:root[data-motion='reduced'] *,
+:root[data-motion='reduced'] *::before,
+:root[data-motion='reduced'] *::after {
+  animation-duration: 1ms !important;
+  animation-iteration-count: 1 !important;
+  animation-delay: 0s !important;
+  transition-duration: 1ms !important;
+}
+
+/* Parpadeo para trazos SVG (cursor del icono de terminal). */
+.hud-blink {
+  animation: blink 1.1s steps(1) infinite;
+}
+
+/* Bucles decorativos: parados del todo con animaciones reducidas. Los spinners (animate-spin) siguen
+   girando a velocidad normal: indican carga, no son decoración. */
+:root[data-motion='reduced'] .cursor::after,
+:root[data-motion='reduced'] .hud-blink,
+:root[data-motion='reduced'] .fx-sweep,
+:root[data-motion='reduced'] body::before,
+:root[data-motion='reduced'] body::after {
+  animation: none !important;
+}
+:root[data-motion='reduced'] .animate-spin {
+  animation-duration: 1s !important;
+  animation-iteration-count: infinite !important;
+}
+
+/* Check que "salta" al completarse. */
+@keyframes check-pop {
+  0% {
+    transform: scale(0.3) rotate(-12deg);
+    filter: brightness(2);
+  }
+  55% {
+    transform: scale(1.18);
+  }
+  100% {
+    transform: none;
+    filter: none;
+  }
+}
+.animate-check-pop {
+  animation: check-pop 360ms var(--ease-out-soft);
+}
+
+/* Cambio de mes en el calendario: la rejilla entra desde el lado hacia el que se desliza. */
+@keyframes slide-l {
+  from {
+    opacity: 0;
+    transform: translate3d(24px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes slide-r {
+  from {
+    opacity: 0;
+    transform: translate3d(-24px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.animate-slide-l {
+  animation: slide-l 240ms var(--ease-out-soft);
+}
+.animate-slide-r {
+  animation: slide-r 240ms var(--ease-out-soft);
+}
+
+/* ---------- Pulido HUD (cabeceras de sección, lecturas, estados) ---------- */
+
+/* Cabecera de sección: [01] TÍTULO ───── meta */
+.sec {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 20px 0 8px;
+  padding: 0 4px;
+  font: 600 10.5px/1 var(--font-mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+}
+.sec-idx {
+  color: var(--color-accent);
+  font-variant-numeric: tabular-nums;
+}
+.sec-idx::before {
+  content: '[';
+  color: var(--color-subtle);
+}
+.sec-idx::after {
+  content: ']';
+  color: var(--color-subtle);
+}
+.sec::after {
+  content: '';
+  order: 1;
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, var(--color-border), transparent);
+}
+.sec-meta {
+  order: 2;
+  font-size: 9.5px;
+  color: var(--color-subtle);
+}
+
+/* Lecturas tipo instrumento: clave pequeña + valor tabular. */
+.readout-k {
+  font: 600 9px/1 var(--font-mono);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--color-subtle);
+}
+.readout-v {
+  font: 600 15px/1.1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+:root[data-theme='dark'] .readout-v.is-live {
+  color: var(--color-accent);
+  text-shadow: 0 0 8px rgb(var(--acc-rgb) / 0.45);
+}
+
+/* Borde activo (segmento elegido, interruptor encendido, acción destacada). */
+.edge-on {
+  box-shadow:
+    inset 0 0 0 1px rgb(var(--acc-rgb) / 0.65),
+    inset 0 0 14px rgb(var(--acc-rgb) / 0.14);
+}
+
+/* Glitch al pulsar (solo transform). */
+@keyframes tap-glitch {
+  0% {
+    transform: translate3d(-1.5px, 0, 0) scale(0.965);
+  }
+  33% {
+    transform: translate3d(1.5px, 0, 0) scale(0.965);
+  }
+  66%,
+  100% {
+    transform: scale(0.965);
+  }
+}
+.glitch-tap:active {
+  animation: tap-glitch 140ms steps(1, end);
+}
+.glitch-tap:active .glitch-label {
+  text-shadow:
+    -1px 0 rgb(255 42 109 / 0.7),
+    1px 0 rgb(var(--acc-rgb) / 0.7);
+}
+:root[data-motion='reduced'] .glitch-tap:active {
+  animation: none;
+}
+
+/* Línea bajo la cabecera de página: tramo de acento + borde que se desvanece. */
+.hdr-rule {
+  height: 1px;
+  background: linear-gradient(90deg, var(--color-accent) 0 28px, var(--color-border) 28px, transparent);
+}
+
+/* Asa de las hojas: barra de acento discontinua. */
+.grabber {
+  width: 44px;
+  height: 3px;
+  background: var(--color-accent);
+  opacity: 0.7;
+  -webkit-mask: repeating-linear-gradient(90deg, #000 0 8px, transparent 8px 11px);
+  mask: repeating-linear-gradient(90deg, #000 0 8px, transparent 8px 11px);
+}
+
+/* Punto de estado (red, sincronía). */
+.status-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  background: var(--color-success);
+  box-shadow: 0 0 6px var(--color-success);
+  animation: dot-blink 2.4s steps(1) infinite;
+}
+.status-dot.is-off {
+  background: var(--color-danger);
+  box-shadow: 0 0 6px var(--color-danger);
+}
+@keyframes dot-blink {
+  0%,
+  70% {
+    opacity: 1;
+  }
+  71%,
+  100% {
+    opacity: 0.3;
+  }
+}
+:root[data-motion='reduced'] .status-dot {
+  animation: none !important;
+}
+
+/* Esqueleto de carga. No combinar con .panel (ambos usan ::after). */
+.skel {
+  position: relative;
+  overflow: hidden;
+  background: var(--color-surface);
+  box-shadow: inset 0 0 0 1px var(--color-border);
+}
+.skel::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgb(var(--acc-rgb) / 0.1), transparent);
+  transform: translate3d(-100%, 0, 0);
+  animation: skel 1.3s linear infinite;
+}
+@keyframes skel {
+  to {
+    transform: translate3d(100%, 0, 0);
+  }
+}
+:root[data-motion='reduced'] .skel::after {
+  animation: none !important;
+  opacity: 0;
+}
+
+/* ---------- Gráficos: entrada de «escaneo» HUD ----------
+ * Las barras suben desde su base en barrido de izquierda a derecha (retardo por índice --i, con
+ * tope para que un gráfico de 90 barras no tarde más que uno de 7). Las líneas se revelan con un
+ * recorte que avanza tras un cursor de escaneo; los puntos aparecen cuando la línea ya ha pasado.
+ * Solo transform/opacity/clip-path: compuesto en GPU. Con animaciones reducidas, las reglas
+ * globales de data-motion las dejan en 1 ms (estado final inmediato).
+ */
+@keyframes chart-rise {
+  from {
+    transform: scaleY(0);
+  }
+  to {
+    transform: none;
+  }
+}
+@keyframes chart-grow-x {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: none;
+  }
+}
+@keyframes chart-reveal {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+@keyframes chart-scan {
+  0% {
+    left: 0;
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+  }
+  85% {
+    opacity: 1;
+  }
+  100% {
+    left: 100%;
+    opacity: 0;
+  }
+}
+@keyframes chart-dot-in {
+  from {
+    opacity: 0;
+    transform: scale(0.2);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Barra vertical (rect SVG o span HTML): crece desde abajo. */
+.chart-bar {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  animation: chart-rise 560ms var(--ease-out-soft) both;
+  animation-delay: min(calc(var(--i, 0) * 16ms), 320ms);
+  transition: opacity 160ms ease-out;
+}
+/* Barra horizontal (rankings): crece desde la izquierda. */
+.chart-fill {
+  transform-origin: 0 50%;
+  animation: chart-grow-x 620ms var(--ease-out-soft) both;
+  animation-delay: min(calc(var(--i, 0) * 40ms), 360ms);
+}
+/* Celda (mapas de calor): aparece en diagonal. */
+.chart-cell {
+  animation: fade-in 420ms ease-out both;
+  animation-delay: min(calc(var(--i, 0) * 6ms), 380ms);
+}
+/* Gráfico de línea: el SVG se revela de izquierda a derecha… */
+.chart-line-reveal {
+  /* backwards: al acabar no queda recorte (no corta etiquetas que sobresalen con overflow visible). */
+  animation: chart-reveal 820ms var(--ease-out-soft) backwards;
+}
+/* …con un cursor de escaneo luminoso por delante (lo lleva el contenedor). */
+.chart-scan {
+  position: relative;
+}
+.chart-scan::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  pointer-events: none;
+  background: var(--color-accent);
+  box-shadow: 0 0 10px 1px var(--color-accent);
+  animation: chart-scan 820ms var(--ease-out-soft) both;
+}
+/* Puntos sobre la línea: después del barrido. */
+.chart-dot {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: chart-dot-in 320ms var(--ease-out-soft) both;
+  animation-delay: calc(420ms + min(calc(var(--i, 0) * 10ms), 300ms));
+}
+:root[data-motion='reduced'] .chart-scan::after {
+  display: none;
+}
+
+/* Iconos de Lucide con el trazo del HUD: puntas rectas y esquinas en inglete, como hudIcons. */
+svg.lucide {
+  stroke-linecap: square;
+  stroke-linejoin: miter;
+}
+
+/* Iconos HUD: al activarse (pestaña, hub) el trazo engorda y el brillo entra con transición, y el
+   icono sube 1 px como un piloto que se enciende. */
+.hud-icon {
+  transition:
+    stroke-width 200ms var(--ease-out-soft),
+    filter 260ms var(--ease-out-soft),
+    transform 200ms var(--ease-out-soft);
+}
+.hud-icon[data-active] {
+  transform: translateY(-1px);
+}
+
+/* ---------- Escritorio (≥1024 px) ---------- */
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (min-width: 1024px) {
+  /* Las hojas inferiores pasan a diálogo centrado: borde fino completo y entrada corta. */
+  .sheet-panel {
+    box-shadow:
+      inset 0 0 0 1px var(--color-border),
+      inset 0 1px 0 var(--color-accent);
+  }
+  .sheet-panel.animate-sheet-in {
+    animation: dialog-in 220ms var(--ease-out-soft);
+  }
+}
+
+/*
+ * Flujo equilibrado en columnas (solo escritorio): para pilas de paneles de alturas muy distintas.
+ * Una rejilla alinea por filas y deja huecos bajo el panel corto; con columnas CSS cada panel se coloca
+ * justo debajo del anterior y las columnas salen de altura parecida. Se lee de arriba abajo, columna a
+ * columna, en el mismo orden que en el móvil. En móvil la clase no hace nada (sigue el flex de siempre).
+ */
+@media (min-width: 1024px) {
+  .desk-flow {
+    display: block;
+    columns: 2;
+    column-gap: 1rem;
+  }
+  .desk-flow > * {
+    break-inside: avoid;
+    margin-bottom: 1rem;
+  }
+}
+@media (min-width: 1280px) {
+  .desk-flow.desk-flow-3 {
+    columns: 3;
+  }
+}

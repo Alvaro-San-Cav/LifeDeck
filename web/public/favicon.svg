@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <pattern id="g" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#00f0ff" stroke-opacity="0.06" stroke-width="2"/>
+    </pattern>
+    <pattern id="scan" width="6" height="6" patternUnits="userSpaceOnUse">
+      <rect width="6" height="2" fill="#000" fill-opacity="0.22"/>
+    </pattern>
+    <radialGradient id="halo" cx="50%" cy="46%" r="55%">
+      <stop offset="0" stop-color="#00f0ff" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#00f0ff" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="glow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="7" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+
+  <rect width="512" height="512" fill="#07080c"/>
+  <rect width="512" height="512" fill="url(#g)"/>
+  <rect width="512" height="512" fill="url(#halo)"/>
+
+  <g transform="translate(0 12)">
+  <!-- baraja: dos tarjetas detrás (esquinas cortadas como los paneles .cut) -->
+  <path d="M188 92H352L388 128V328H224L188 292Z" fill="none" stroke="#ff2a6d" stroke-width="10" stroke-linejoin="miter" stroke-opacity="0.85"/>
+  <path d="M158 122H322L358 158V358H194L158 322Z" fill="#07080c" stroke="#00f0ff" stroke-width="10" stroke-linejoin="miter" stroke-opacity="0.45"/>
+
+  <!-- tarjeta frontal -->
+  <path d="M124 154H292L328 190V396H160L124 360Z" fill="#0c0f16" stroke="#00f0ff" stroke-width="12" stroke-linejoin="miter" filter="url(#glow)"/>
+  <!-- muesca de acento (como .panel::before) -->
+  <path d="M124 154H170V166H136V200H124Z" fill="#ff2a6d"/>
+
+  <!-- 4 módulos: hábitos · agenda · entreno · finanzas -->
+  <rect x="156" y="206" width="62" height="62" fill="#00f0ff" filter="url(#glow)"/>
+  <rect x="238" y="206" width="62" height="62" fill="none" stroke="#00f0ff" stroke-width="10"/>
+  <rect x="156" y="288" width="62" height="62" fill="none" stroke="#00f0ff" stroke-width="10"/>
+  <rect x="238" y="288" width="62" height="62" fill="#ff2a6d" filter="url(#glow)"/>
+
+  </g>
+
+  <!-- corchetes HUD -->
+  <path d="M60 60h52M60 60v52M452 452h-52M452 452v-52" stroke="#00f0ff" stroke-width="10" fill="none" stroke-opacity="0.7"/>
+
+  <rect width="512" height="512" fill="url(#scan)"/>
+</svg>

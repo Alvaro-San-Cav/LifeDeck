@@ -1,0 +1,670 @@
+// Lógica pura de avisos "nudge" (sueño + resumen nocturno). TS plano, sin imports de Deno ni de npm:
+// se usa desde index.ts (Edge Function) y se testea desde web/ con vitest
+// (web/src/features/sleep/nudgesLogic.test.ts). Helpers de fecha copiados de send-reminders/logic.ts.
+
+/** Ventana (min) hacia atrás. Mayor que el intervalo del cron (15) para tolerar ejecuciones tardías;
+ * nudge_sends evita duplicados entre ventanas solapadas. */
+export const WINDOW_MINUTES = 30
+
+/** Escalada del aviso de despertar: minutos tras la hora objetivo (mínimo). */
+export const LATE_WAKE_ESCALATION_MIN = 90
+/** Aviso previo a la hora de dormir. */
+export const BEDTIME_SOON_MIN = 30
+/** Aviso fuerte tras pasarse de la hora de dormir. */
+export const BEDTIME_LATE_MIN = 45
+
+export type NudgeKind =
+  | 'late_wake'
+  | 'late_wake_2'
+  | 'bedtime_soon'
+  | 'bedtime_late'
+  | 'evening_summary'
+  | 'stand_up'
+
+export interface NudgeSettings {
+  /** 'HH:MM[:SS]' */
+  target_wake: string
+  target_bed: string
+  late_wake_alert: boolean
+  late_wake_grace_min: number
+  bedtime_alert: boolean
+  evening_summary: boolean
+  evening_summary_time: string
+  /** Aviso "levántate de la mesa" cada `stand_up_every_min` dentro de [start, end] los días indicados. */
+  stand_up_alert: boolean
+  stand_up_every_min: number
+  stand_up_start: string
+  stand_up_end: string
+  /** 0 = lunes ... 6 = domingo */
+  stand_up_days: number[]
+  /** 'timer' = cada intervalo fijo; 'auto' = cuando el GPS (Overland) detecta que llevas el intervalo quieto. */
+  stand_up_mode: 'timer' | 'auto'
+}
+
+/** Valores por defecto (iguales a los defaults de sleep_settings): aplican si el usuario no tiene fila. */
+export const DEFAULT_NUDGE_SETTINGS: NudgeSettings = {
+  target_wake: '07:30',
+  target_bed: '23:30',
+  late_wake_alert: true,
+  late_wake_grace_min: 30,
+  bedtime_alert: true,
+  evening_summary: true,
+  evening_summary_time: '21:30',
+  stand_up_alert: false,
+  stand_up_every_min: 60,
+  stand_up_start: '09:00',
+  stand_up_end: '19:00',
+  stand_up_days: [0, 1, 2, 3, 4],
+  stand_up_mode: 'timer',
+}
+
+/** Intervalo mínimo del aviso de levantarse: con la ventana de 30 min, dos huecos nunca coinciden. */
+export const STAND_UP_MIN_EVERY = 30
+
+export interface DueNudge {
+  user_id: string
+  kind: NudgeKind
+  /**
+   * Fecha 'YYYY-MM-DD' del aviso (clave de nudge_sends y de los datos a consultar):
+   * - late_wake*: día en que debías levantarte (fila de sleep_logs).
+   * - bedtime_*: fila de sleep_logs de esa noche (= día en que te levantarás).
+   * - evening_summary: día de los hábitos.
+   */
+  date: string
+  /** Minutos de retraso respecto a la hora objetivo en el momento del envío (late_wake*, bedtime_late). */
+  delayMin: number
+  /** stand_up: hora local 'HH:MM' del hueco (forma parte de la clave de nudge_sends). */
+  slot?: string
+}
+
+// ---------- helpers de fecha (copiados de send-reminders/logic.ts) ----------
+
+/** Fecha 'YYYY-MM-DD' y minutos desde medianoche de `now` en la zona `tz`. */
+export function localDateTime(tz: string, now: Date): { date: string; minutes: number } {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: tz,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(now)
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '00'
+  return {
+    date: `${get('year')}-${get('month')}-${get('day')}`,
+    minutes: (Number(get('hour')) % 24) * 60 + Number(get('minute')),
+  }
+}
+
+/** 'HH:MM[:SS]' -> minutos desde medianoche. */
+export function parseTimeToMinutes(time: string): number {
+  const [h, m] = time.split(':').map(Number)
+  return h * 60 + m
+}
+
+/**
+ * ¿`eventMin` cae en la ventana (now - window, now]? Maneja el cruce de medianoche.
+ * Devuelve null si no toca; si toca, cuántos días atrás está (0 = hoy, 1 = ayer por cruce).
+ */
+export function dueDayOffset(eventMin: number, nowMin: number, windowMin = WINDOW_MINUTES): 0 | 1 | null {
+  const diff = (nowMin - eventMin + 1440) % 1440
+  if (diff >= windowMin) return null
+  return eventMin > nowMin ? 1 : 0
+}
+
+export function addDays(date: string, n: number): string {
+  const [y, m, d] = date.split('-').map(Number)
+  const dt = new Date(Date.UTC(y, m - 1, d + n))
+  return dt.toISOString().slice(0, 10)
+}
+
+/** Día de la semana con lunes = 0 ... domingo = 6. */
+export function weekdayMon0(date: string): number {
+  const [y, m, d] = date.split('-').map(Number)
+  return (new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7
+}
+
+const mod = (n: number, m: number) => ((n % m) + m) % m
+
+/**
+ * Evento a `delta` min de la hora `base` (puede salirse de 0..1439). Si cae en la ventana,
+ * devuelve el día "base" (día al que pertenece la hora base) y el retraso actual respecto a la base.
+ */
+function fire(
+  baseMin: number,
+  delta: number,
+  local: { date: string; minutes: number },
+  windowMin: number,
+): { baseDay: string; delayMin: number } | null {
+  const raw = baseMin + delta
+  const offset = dueDayOffset(mod(raw, 1440), local.minutes, windowMin)
+  if (offset === null) return null
+  const eventDay = addDays(local.date, -offset)
+  const baseDay = addDays(eventDay, -Math.floor(raw / 1440))
+  const sinceEvent = mod(local.minutes - mod(raw, 1440), 1440)
+  return { baseDay, delayMin: delta + sinceEvent }
+}
+
+/** Fila de sleep_logs de la noche cuya hora de dormir es `bedMin` el día `bedDay`. */
+export function nightDate(bedDay: string, bedMin: number): string {
+  return bedMin >= 720 ? addDays(bedDay, 1) : bedDay
+}
+
+/** Avisos que tocan ahora para un usuario (sin mirar todavía sus datos ni nudge_sends). */
+export function dueNudges(
+  userId: string,
+  settings: NudgeSettings,
+  tz: string,
+  now: Date,
+  windowMin = WINDOW_MINUTES,
+  defaultTz = 'Europe/Madrid',
+): DueNudge[] {
+  let local: { date: string; minutes: number }
+  try {
+    local = localDateTime(tz || defaultTz, now)
+  } catch {
+    local = localDateTime(defaultTz, now) // tz inválida en BD
+  }
+  const out: DueNudge[] = []
+  const push = (kind: NudgeKind, date: string, delayMin: number) => out.push({ user_id: userId, kind, date, delayMin })
+
+  if (settings.late_wake_alert) {
+    const wake = parseTimeToMinutes(settings.target_wake)
+    const grace = Math.max(0, Math.round(settings.late_wake_grace_min))
+    const first = fire(wake, grace, local, windowMin)
+    if (first) push('late_wake', first.baseDay, first.delayMin)
+    const second = fire(wake, Math.max(LATE_WAKE_ESCALATION_MIN, grace + 30), local, windowMin)
+    if (second) push('late_wake_2', second.baseDay, second.delayMin)
+  }
+
+  if (settings.bedtime_alert) {
+    const bed = parseTimeToMinutes(settings.target_bed)
+    const soon = fire(bed, -BEDTIME_SOON_MIN, local, windowMin)
+    if (soon) push('bedtime_soon', nightDate(soon.baseDay, bed), soon.delayMin)
+    const late = fire(bed, BEDTIME_LATE_MIN, local, windowMin)
+    if (late) push('bedtime_late', nightDate(late.baseDay, bed), late.delayMin)
+  }
+
+  if (settings.evening_summary) {
+    const at = parseTimeToMinutes(settings.evening_summary_time)
+    const s = fire(at, 0, local, windowMin)
+    if (s) push('evening_summary', s.baseDay, 0)
+  }
+
+  if (settings.stand_up_alert && settings.stand_up_mode !== 'auto') {
+    for (const slot of standUpSlots(settings)) {
+      const f = fire(slot, 0, local, windowMin)
+      if (f && settings.stand_up_days.includes(weekdayMon0(f.baseDay))) {
+        out.push({ user_id: userId, kind: 'stand_up', date: f.baseDay, delayMin: 0, slot: minutesToHHMM(slot) })
+      }
+    }
+  }
+
+  return out
+}
+
+const pad2 = (n: number) => String(n).padStart(2, '0')
+const minutesToHHMM = (m: number) => `${pad2(Math.floor(m / 60))}:${pad2(m % 60)}`
+
+/**
+ * Minutos del día en que toca levantarse: start + every, start + 2·every… hasta end (incluido).
+ * El primero llega un intervalo después de empezar (al sentarte no hace falta).
+ */
+export function standUpSlots(settings: Pick<NudgeSettings, 'stand_up_every_min' | 'stand_up_start' | 'stand_up_end'>): number[] {
+  const every = Math.max(STAND_UP_MIN_EVERY, Math.round(settings.stand_up_every_min))
+  const start = parseTimeToMinutes(settings.stand_up_start)
+  const end = parseTimeToMinutes(settings.stand_up_end)
+  const out: number[] = []
+  for (let t = start + every; t <= end; t += every) out.push(t)
+  return out
+}
+
+// ---------- levantarse en modo automático (GPS de Overland) ----------
+
+/** Movimientos de iOS que cuentan como "no estás sentado en la mesa" (conducir también corta la racha). */
+export const MOVING_MOTIONS = ['walking', 'running', 'cycling', 'automotive', 'driving'] as const
+/** Velocidad GPS (m/s) que cuenta como movimiento si la precisión es buena (<= MOVING_MAX_ACC m). */
+export const MOVING_SPEED = 1
+export const MOVING_MAX_ACC = 20
+/** Si el último punto es más viejo que esto, no sabemos qué haces: se usa el horario fijo. */
+export const MOTION_FRESH_MIN = 30
+/** Margen para el jitter del cron al comparar con el último aviso. */
+const RESEND_SLACK_MIN = 5
+
+export interface MotionSummary {
+  /** Primer punto de la ventana consultada (ISO). */
+  first: string | null
+  /** Último punto recibido (ISO). */
+  last: string | null
+  /** Último punto en movimiento (ISO), o null si no te has movido en la ventana. */
+  lastMoving: string | null
+}
+
+/**
+ * Minutos seguidos quieto hasta el último punto, o null si los datos no están al día.
+ * La racha empieza en el último movimiento (o en el primer punto de la ventana si no hubo ninguno).
+ */
+export function sittingMinutes(m: MotionSummary, now: Date, freshMin = MOTION_FRESH_MIN): number | null {
+  if (!m.last || !m.first) return null
+  const last = Date.parse(m.last)
+  if (!Number.isFinite(last) || now.getTime() - last > freshMin * 60_000) return null
+  const start = Math.max(Date.parse(m.first), m.lastMoving ? Date.parse(m.lastMoving) : -Infinity)
+  return Math.max(0, Math.round((last - start) / 60_000))
+}
+
+/**
+ * Minutos hacia atrás que hay que leer para ver la racha entera: desde el inicio del horario de hoy y,
+ * como mínimo, el intervalo; más el margen de datos atrasados (2 × `freshMin`). Con una ventana fija de
+ * intervalo + margen, «Llevas X sentado» se quedaba clavado en ese tope aunque llevaras más.
+ */
+export function standUpLookbackMin(
+  settings: Pick<NudgeSettings, 'stand_up_every_min' | 'stand_up_start'>,
+  localMinutes: number,
+  freshMin = MOTION_FRESH_MIN,
+): number {
+  const sinceStart = localMinutes - parseTimeToMinutes(settings.stand_up_start)
+  return Math.max(settings.stand_up_every_min, sinceStart) + 2 * freshMin
+}
+
+// ---------- pasos de Garmin (garmin_steps_live) ----------
+
+/** Subida de pasos entre dos fotos que cuenta como "te has movido" (~1 min andando). */
+export const GARMIN_MOVE_STEPS = 100
+/** El reloj llega a Garmin al sincronizar con el móvil: datos más viejos que esto no sirven. */
+export const GARMIN_FRESH_MIN = 45
+
+export interface StepSnap {
+  /** ISO de la foto. */
+  t: string
+  steps: number
+  /** ISO de la última muestra de pulso (hasta dónde llegan los datos), o null. */
+  data_until: string | null
+}
+
+/**
+ * Minutos quieto según Garmin, o null si no hay datos frescos. `snaps` en orden cronológico.
+ * La racha empieza en la última foto cuyos pasos subieron GARMIN_MOVE_STEPS o más (o bajaron: día nuevo),
+ * o en la primera foto si no hubo ninguna subida. Termina donde llegan los datos del reloj.
+ */
+export function garminSittingMinutes(
+  snaps: readonly StepSnap[],
+  now: Date,
+  freshMin = GARMIN_FRESH_MIN,
+  /** Último movimiento visto en el pulso (ms), más preciso que las fotos de pasos. */
+  hrMoveMs: number | null = null,
+): number | null {
+  const last = snaps[snaps.length - 1]
+  if (!last?.data_until) return null
+  const until = Math.min(Date.parse(last.data_until), now.getTime())
+  if (!Number.isFinite(until) || now.getTime() - until > freshMin * 60_000) return null
+  const at = (s: StepSnap) => Date.parse(s.data_until ?? s.t)
+  let start = at(snaps[0])
+  for (let i = 1; i < snaps.length; i++) {
+    const delta = snaps[i].steps - snaps[i - 1].steps
+    if (delta >= GARMIN_MOVE_STEPS || delta < 0) start = at(snaps[i])
+  }
+  if (hrMoveMs !== null && hrMoveMs > start) start = hrMoveMs
+  return Math.max(0, Math.round((until - start) / 60_000))
+}
+
+// ---------- pulso continuo (garmin_hr) ----------
+
+/** Pulso por encima del reposo que indica que te has levantado y movido. */
+export const HR_MOVE_DELTA = 20
+/** Muestras seguidas (Garmin da una cada ~2 min) por encima del umbral: una sola puede ser ruido. */
+export const HR_MOVE_SAMPLES = 2
+/** Hueco máximo entre muestras para considerarlas seguidas. */
+const HR_MAX_GAP_S = 5 * 60
+
+export interface HrDay {
+  /** Segundos epoch */
+  t: number[]
+  bpm: number[]
+}
+
+/** Pulso de referencia: el de reposo de Garmin, o el percentil 20 del día si no lo hay. */
+export function hrBaseline(hr: HrDay | null | undefined, rhr: number | null | undefined): number | null {
+  if (typeof rhr === 'number' && rhr > 25 && rhr < 120) return rhr
+  if (!hr?.bpm.length) return null
+  const sorted = [...hr.bpm].sort((a, b) => a - b)
+  return sorted[Math.floor(sorted.length * 0.2)]
+}
+
+/**
+ * Último momento (ms) desde `fromMs` en que el pulso estuvo HR_MOVE_DELTA por encima del reposo durante
+ * HR_MOVE_SAMPLES muestras seguidas, o null. El café o el estrés también lo suben: por eso solo afina la
+ * hora del movimiento junto a pasos y GPS, nunca alarga una racha.
+ */
+export function hrLastMovingMs(hr: HrDay | null | undefined, rhr: number | null | undefined, fromMs: number): number | null {
+  const base = hrBaseline(hr, rhr)
+  if (!hr || base === null) return null
+  const fromS = fromMs / 1000
+  let run = 0
+  let last: number | null = null
+  for (let i = 0; i < hr.t.length; i++) {
+    if (hr.t[i] < fromS) continue
+    const contiguous = i > 0 && hr.t[i] - hr.t[i - 1] <= HR_MAX_GAP_S
+    run = hr.bpm[i] >= base + HR_MOVE_DELTA ? (contiguous ? run + 1 : 1) : 0
+    if (run >= HR_MOVE_SAMPLES) last = hr.t[i] * 1000
+  }
+  return last
+}
+
+// ---------- ordenador (pc_sessions del agente de Windows) ----------
+
+/**
+ * Minutos sin teclado, ratón ni vídeo que cuentan como «te has levantado». Los tramos «en uso» del agente ya
+ * juntan las pausas de menos de 5 min, así que un hueco entre tramos es de 5 min o más.
+ */
+export const PC_BREAK_MIN = 5
+/** El agente sube cada 5 min (y alarga el tramo abierto): datos más viejos que esto no dicen nada de ahora. */
+export const PC_FRESH_MIN = 12
+
+export interface PcSpan {
+  kind: 'active' | 'media' | 'on'
+  /** ms epoch */
+  start: number
+  end: number
+}
+
+/**
+ * Minutos seguidos delante del ordenador (usándolo o viendo algo), o null si el agente no tiene datos de ahora.
+ * Con el equipo encendido pero sin uso desde hace PC_BREAK_MIN o más, 0: no estás en la mesa. Es la fuente que de
+ * verdad sabe si sigues sentado: el GPS ve «quieto» aunque el móvil se quede en la mesa mientras te vas.
+ */
+export function pcSittingMinutes(spans: readonly PcSpan[], now: Date): number | null {
+  const n = now.getTime()
+  const lastSeen = spans.reduce((m, s) => Math.max(m, Math.min(s.end, n)), -Infinity)
+  if (!Number.isFinite(lastSeen) || n - lastSeen > PC_FRESH_MIN * 60_000) return null
+  const use = spans
+    .filter((s) => s.kind !== 'on' && s.start < n)
+    .map((s) => ({ start: s.start, end: Math.min(s.end, n) }))
+    .sort((a, b) => a.start - b.start)
+  const lastUse = use.length ? Math.max(...use.map((s) => s.end)) : -Infinity
+  // Datos al día pero sin uso reciente: el hueco ya es un descanso.
+  if (lastSeen - lastUse >= PC_BREAK_MIN * 60_000) return 0
+  // Hacia atrás desde el último uso, juntando tramos separados por menos de un descanso.
+  let start = lastUse
+  for (let i = use.length - 1; i >= 0; i--) {
+    if (use[i].end >= start - PC_BREAK_MIN * 60_000) start = Math.min(start, use[i].start)
+    else break
+  }
+  return Math.max(0, Math.round((lastUse - start) / 60_000))
+}
+
+// ---------- entrenos ----------
+
+/** Tras un entreno no hace falta recordarte que te levantes. */
+export const WORKOUT_QUIET_MIN = 60
+
+/** ¿Hay un entreno en curso o terminado hace menos de `quietMin`? */
+export function workoutRecent(
+  workouts: readonly { started_at: string; duration_min: number | string | null }[],
+  now: Date,
+  quietMin = WORKOUT_QUIET_MIN,
+): boolean {
+  const n = now.getTime()
+  return workouts.some((w) => {
+    const start = Date.parse(w.started_at)
+    if (!Number.isFinite(start) || start > n) return false
+    const end = start + (Number(w.duration_min) || 0) * 60_000
+    return end >= n - quietMin * 60_000
+  })
+}
+
+/** Une las dos fuentes: cualquier movimiento corta la racha (la menor); sin datos frescos en ninguna, null. */
+export function combineSitting(...sources: (number | null)[]): number | null {
+  const known = sources.filter((v): v is number => v !== null)
+  return known.length ? Math.min(...known) : null
+}
+
+/**
+ * Aviso de levantarse en modo 'auto': dentro del horario y días, si llevas `stand_up_every_min` quieto
+ * y no se avisó en el último intervalo. Sin datos frescos (sittingMin null) cae al horario fijo
+ * (también sin repetir antes de un intervalo desde el último aviso).
+ */
+export function autoStandUp(
+  userId: string,
+  settings: NudgeSettings,
+  tz: string,
+  now: Date,
+  sittingMin: number | null,
+  lastSentAt: Date | null,
+  windowMin = WINDOW_MINUTES,
+  defaultTz = 'Europe/Madrid',
+): DueNudge[] {
+  if (!settings.stand_up_alert || settings.stand_up_mode !== 'auto') return []
+  const every = Math.max(STAND_UP_MIN_EVERY, Math.round(settings.stand_up_every_min))
+  // También al caer al horario fijo: si no, un hueco fijo sale a los pocos minutos de un aviso automático.
+  if (lastSentAt && now.getTime() - lastSentAt.getTime() < (every - RESEND_SLACK_MIN) * 60_000) return []
+  if (sittingMin === null) {
+    const timerOnly: NudgeSettings = {
+      ...settings,
+      stand_up_mode: 'timer',
+      late_wake_alert: false,
+      bedtime_alert: false,
+      evening_summary: false,
+    }
+    return dueNudges(userId, timerOnly, tz, now, windowMin, defaultTz)
+  }
+  let local: { date: string; minutes: number }
+  try {
+    local = localDateTime(tz || defaultTz, now)
+  } catch {
+    local = localDateTime(defaultTz, now)
+  }
+  if (!settings.stand_up_days.includes(weekdayMon0(local.date))) return []
+  const start = parseTimeToMinutes(settings.stand_up_start)
+  const end = parseTimeToMinutes(settings.stand_up_end)
+  if (local.minutes < start || local.minutes > end) return []
+  if (sittingMin < every) return []
+  const slot = local.minutes - (local.minutes % 15)
+  return [{ user_id: userId, kind: 'stand_up', date: local.date, delayMin: sittingMin, slot: minutesToHHMM(slot) }]
+}
+
+/** Valor de `kind` en nudge_sends: el de levantarse lleva la hora para permitir varios al día. */
+export function sendKind(n: Pick<DueNudge, 'kind' | 'slot'>): string {
+  return n.kind === 'stand_up' && n.slot ? `stand_up_${n.slot.replace(':', '')}` : n.kind
+}
+
+/** Clave user|kind|date para cruzar con nudge_sends. */
+export const nudgeKey = (userId: string, kind: string, date: string) => `${userId}|${kind}|${date}`
+
+export interface SummaryHabit {
+  id: string
+  name: string
+  type: string
+  target_qty: number
+  days_of_week: number[]
+}
+
+export interface SummaryLog {
+  habit_id: string
+  value: number
+  skipped: boolean | null
+}
+
+/**
+ * Nombres de hábitos programados en `date` y sin completar.
+ * Ignora días saltados (skipped) y hábitos de tipo 'avoid' (no hay nada que "hacer").
+ */
+export function pendingHabitNames(habits: SummaryHabit[], logs: SummaryLog[], date: string): string[] {
+  const byHabit = new Map(logs.map((l) => [l.habit_id, l]))
+  const wd = weekdayMon0(date)
+  return habits
+    .filter((h) => {
+      if (h.type === 'avoid') return false
+      if (!h.days_of_week.includes(wd)) return false
+      const log = byHabit.get(h.id)
+      if (log?.skipped) return false
+      return Number(log?.value ?? 0) < Number(h.target_qty)
+    })
+    .map((h) => h.name)
+}
+
+/** 42 -> "42 min"; 90 -> "1 h 30 min"; 120 -> "2 h". */
+export function formatDelay(min: number): string {
+  const m = Math.max(0, Math.round(min))
+  const h = Math.floor(m / 60)
+  const r = m % 60
+  if (!h) return `${r} min`
+  return r ? `${h} h ${r} min` : `${h} h`
+}
+
+/** Avisos de la propia rutina de sueño: los únicos que salen dentro del silencio nocturno (_shared/quiet.ts). */
+export const SLEEP_ROUTINE: ReadonlySet<NudgeKind> = new Set<NudgeKind>(['bedtime_soon', 'bedtime_late', 'late_wake', 'late_wake_2'])
+
+export interface NudgePayload {
+  title: string
+  body: string
+  url: string
+  /** Mismo tag = la notificación nueva reemplaza a la anterior (escaladas). */
+  tag: string
+}
+
+export interface NudgeContext {
+  /** Fila de sleep_logs de `nudge.date` (si existe). */
+  sleepLog?: { bed_at: string | null; wake_at: string | null } | null
+  /** Para evening_summary. */
+  pendingHabits?: string[]
+  settings: NudgeSettings
+  /** Por qué esta noche la hora de dormir va antes de lo normal (ver _shared/bedtime.ts). */
+  bedReason?: string
+}
+
+const hhmm = (t: string) => t.slice(0, 5)
+
+/** Texto del aviso, o null si ya no procede (p. ej. ya registró la hora). */
+export function buildNudgePayload(n: DueNudge, ctx: NudgeContext): NudgePayload | null {
+  // Al pulsarlo, la sección donde se resuelve: sueño para despertar/dormir; hábitos y levantarse, en Hoy.
+  const url = n.kind.startsWith('late_wake') || n.kind.startsWith('bedtime') ? '/sleep' : '/'
+  switch (n.kind) {
+    case 'late_wake':
+      if (ctx.sleepLog?.wake_at) return null
+      return {
+        title: `SISTEMA // Despertar retrasado +${formatDelay(n.delayMin)}`,
+        body: `Objetivo ${hhmm(ctx.settings.target_wake)}. Registra tu hora o levántate.`,
+        url,
+        tag: 'nudge-wake',
+      }
+    case 'late_wake_2':
+      if (ctx.sleepLog?.wake_at) return null
+      return {
+        title: `SISTEMA // Sigues offline +${formatDelay(n.delayMin)}`,
+        body: 'Sin registro de despertar. Levántate y pulsa «Me he levantado».',
+        url,
+        tag: 'nudge-wake',
+      }
+    case 'bedtime_soon': {
+      if (ctx.sleepLog?.bed_at) return null
+      // delayMin = −30 + minutos desde el evento: con el cron tardío o una hora que no cae en :00/:15 faltan menos.
+      const left = n.delayMin < 0 ? -n.delayMin : BEDTIME_SOON_MIN
+      return {
+        title: `SISTEMA // Apagado en ${left} min`,
+        body: ctx.bedReason
+          ? `${left === 1 ? 'Falta' : 'Faltan'} ${left} min para dormir (${hhmm(ctx.settings.target_bed)}, antes de lo normal: ${ctx.bedReason}). Cierra pantallas.`
+          : `${left === 1 ? 'Falta' : 'Faltan'} ${left} min para dormir (${hhmm(ctx.settings.target_bed)}). Cierra pantallas.`,
+        url,
+        tag: 'nudge-bed',
+      }
+    }
+    case 'bedtime_late':
+      if (ctx.sleepLog?.bed_at) return null
+      return {
+        title: `ALERTA // Hora de dormir superada +${formatDelay(n.delayMin)}`,
+        body: 'Apaga todo y a la cama. Si ya estás, pulsa «Me voy a dormir».',
+        url,
+        tag: 'nudge-bed',
+      }
+    case 'evening_summary': {
+      const names = ctx.pendingHabits ?? []
+      if (!names.length) return null
+      const shown = names.slice(0, 3).join(', ')
+      const more = names.length > 3 ? ` y ${names.length - 3} más` : ''
+      const count = names.length
+      return {
+        title: `SISTEMA // ${count} ${count === 1 ? 'protocolo pendiente' : 'protocolos pendientes'}`,
+        body: `${count === 1 ? 'Queda 1 protocolo pendiente' : `Quedan ${count} protocolos pendientes`}: ${shown}${more}`,
+        url,
+        tag: 'nudge-summary',
+      }
+    }
+    case 'stand_up':
+      return {
+        title: 'SISTEMA // Levántate',
+        body: `Llevas ${formatDelay(n.delayMin > 0 ? n.delayMin : ctx.settings.stand_up_every_min)} sentado. 2 min de pie: estira, camina, bebe agua.`,
+        url,
+        tag: 'nudge-stand', // reemplaza el anterior en vez de acumularse
+      }
+  }
+}
+
+export interface PushResult {
+  ok: boolean
+  /** Código HTTP del servicio push si falló (sin código = fallo de red). */
+  status?: number
+}
+
+/**
+ * ¿Hay que soltar el envío reclamado para reintentarlo en la próxima ejecución? Sí cuando no llegó a ningún
+ * dispositivo y todos los fallos fueron transitorios (5xx, 429 o red). Un 404/410 es una suscripción
+ * caducada y el resto de 4xx no se arregla reintentando. (Misma idea que send-reminders/logic.ts.)
+ */
+export function shouldReleaseClaim(results: readonly PushResult[]): boolean {
+  if (!results.length || results.some((r) => r.ok)) return false
+  return results.every((r) => r.status === undefined || r.status === 429 || r.status >= 500)
+}
+
+/** Normaliza una fila de sleep_settings (o null) a NudgeSettings con defaults. */
+export function toNudgeSettings(row: Partial<NudgeSettings> | null | undefined): NudgeSettings {
+  const s = { ...DEFAULT_NUDGE_SETTINGS }
+  if (!row) return s
+  for (const k of Object.keys(s) as (keyof NudgeSettings)[]) {
+    const v = row[k]
+    if (v !== null && v !== undefined) (s as Record<string, unknown>)[k] = v
+  }
+  s.late_wake_grace_min = Number(s.late_wake_grace_min)
+  s.stand_up_every_min = Number(s.stand_up_every_min)
+  s.stand_up_days = (s.stand_up_days ?? []).map(Number)
+  if (s.stand_up_mode !== 'auto') s.stand_up_mode = 'timer'
+  return s
+}
+
+// ── Horario de trabajo (0049_work_schedule.sql) ─────────────────────────────
+// Con horario puesto, el aviso de levantarse solo sale dentro de un tramo de trabajo y nunca en festivos
+// ni días libres. Sin horario no cambia nada.
+
+export interface WorkScheduleRow {
+  blocks: Partial<Record<string, [string, string][]>> | null
+  use_holidays: boolean
+  local: 'madrid' | null
+  days_off: { from: string; to: string; label?: string }[] | null
+  region: string | null
+}
+
+/** Festivos de Nager.Date: nacionales + los de la comunidad `region` (ES-MD…). */
+export function parseNagerHolidays(json: unknown, region: string | null): string[] {
+  if (!Array.isArray(json)) return []
+  const out: string[] = []
+  for (const h of json as Record<string, unknown>[]) {
+    if (typeof h?.date !== 'string') continue
+    const counties = Array.isArray(h.counties) ? (h.counties as string[]) : null
+    const national = h.global === true || !counties
+    if (!national && !(region && counties!.includes(region))) continue
+    if (Array.isArray(h.types) && !(h.types as string[]).includes('Public')) continue
+    out.push(h.date)
+  }
+  return out
+}
+
+const LOCAL: Record<'madrid', string[]> = { madrid: ['05-15', '11-09'] }
+
+/** ¿Se puede avisar ahora según el horario de trabajo? `date` y `minutes` en hora local. */
+export function workAllows(s: WorkScheduleRow | null | undefined, date: string, minutes: number, holidays: readonly string[]): boolean {
+  const blocks = s?.blocks ?? {}
+  if (!s || !Object.values(blocks).some((b) => b && b.length)) return true
+  if ((s.days_off ?? []).some((d) => date >= d.from && date <= d.to)) return false
+  if (s.use_holidays && (holidays.includes(date) || (s.local && LOCAL[s.local].includes(date.slice(5))))) return false
+  return (blocks[String(weekdayMon0(date))] ?? []).some(([a, b]) => minutes >= parseTimeToMinutes(a) && minutes < parseTimeToMinutes(b))
+}

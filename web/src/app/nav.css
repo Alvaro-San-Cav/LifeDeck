@@ -1,0 +1,187 @@
+/* Barra de pestañas (App.tsx): 5 huecos con el botón Hoy elevado en el centro. */
+.tabbar {
+  position: relative;
+}
+/* Borde superior: línea con el acento concentrado en el centro (sobre el botón Hoy). */
+.tabbar::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(90deg, var(--color-border), rgb(var(--acc-rgb) / 0.55) 50%, var(--color-border));
+}
+
+/* Botón central elevado (rombo con el monograma). Sobresale por encima de la barra; no recibe toques (los recibe el enlace). */
+.hub-btn {
+  position: absolute;
+  left: 50%;
+  top: -28px;
+  width: 66px;
+  height: 66px;
+  margin-left: -33px;
+  pointer-events: none;
+}
+:root[data-theme='dark'] .hub-btn {
+  filter: drop-shadow(0 0 6px rgb(var(--acc-rgb) / 0.45));
+}
+.hub-btn__press {
+  position: absolute;
+  inset: 0;
+  transition: transform 120ms var(--ease-out-soft);
+}
+a:active .hub-btn__press {
+  transform: scale(0.94);
+}
+.hub-btn__frame,
+.hub-btn__core {
+  position: absolute;
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+}
+.hub-btn__frame {
+  inset: 0;
+  background: var(--color-accent);
+}
+.hub-btn__core {
+  /* En diagonal, 2.5px de margen dejan un filo de ~1.8px. */
+  inset: 2.5px;
+  background: var(--color-bg);
+  color: var(--color-accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+a[aria-current='page'] .hub-btn__core {
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+  --hub-fill: var(--color-accent);
+  --hub-line: var(--color-on-accent);
+}
+/* Doble filo: un segundo rombo fino por dentro, hecho con dos capas recortadas (línea y relleno). */
+.hub-btn__core::before,
+.hub-btn__core::after {
+  content: '';
+  position: absolute;
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+}
+.hub-btn__core::before {
+  inset: 4px;
+  background: var(--hub-line, var(--color-accent));
+  opacity: 0.55;
+}
+.hub-btn__core::after {
+  inset: 5.4px;
+  background: var(--hub-fill, var(--color-bg));
+}
+/* La firma, por encima de las dos capas del filo interior. */
+.hub-btn__core > svg {
+  position: relative;
+  z-index: 1;
+}
+/* "Ping" periódico alrededor del botón activo (solo transform/opacity). */
+.hub-btn::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border: 1px solid rgb(var(--acc-rgb) / 0.5);
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+  opacity: 0;
+  animation: hub-ping 3.2s var(--ease-out-soft) infinite;
+}
+@keyframes hub-ping {
+  0% {
+    opacity: 0.7;
+    transform: scale(0.9);
+  }
+  60%,
+  100% {
+    opacity: 0;
+    transform: scale(1.15);
+  }
+}
+a:not([aria-current='page']) .hub-btn::after {
+  display: none;
+}
+:root[data-motion='reduced'] .hub-btn::after {
+  animation: none !important;
+  display: none;
+}
+
+/*
+ * Franja bajo la barra de estado: con black-translucent el contenido pasaba por debajo del reloj al
+ * hacer scroll. En claro va oscura: iOS pinta siempre blancos los iconos de estado.
+ */
+.status-scrim {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: env(safe-area-inset-top);
+  z-index: 30;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--color-bg) 92%, transparent);
+}
+:root:not([data-theme='dark']) .status-scrim {
+  background: #0b1220;
+}
+
+/* ---------- Escritorio (≥1024 px): barra lateral en lugar de la barra de pestañas ---------- */
+.sidebar {
+  background: color-mix(in srgb, var(--color-surface) 55%, var(--color-bg));
+}
+/* Borde derecho: línea con el acento concentrado arriba (junto a la marca). */
+.sidebar::after {
+  content: '';
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 1px;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgb(var(--acc-rgb) / 0.55), var(--color-border) 30%, var(--color-border));
+}
+.side-mark {
+  display: flex;
+  width: 34px;
+  height: 34px;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-accent);
+  box-shadow: inset 0 0 0 1px rgb(var(--acc-rgb) / 0.55);
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+  background: rgb(var(--acc-rgb) / 0.08);
+}
+.side-link {
+  transition:
+    color 120ms ease-out,
+    background-color 120ms ease-out;
+}
+.side-link:hover {
+  background: color-mix(in srgb, var(--color-surface-2) 70%, transparent);
+}
+/* Activo: barra de acento a la izquierda (2px, a ras del borde) y fondo con el tinte del acento. */
+.side-link.is-active {
+  background: linear-gradient(90deg, rgb(var(--acc-rgb) / 0.14), transparent 85%);
+}
+.side-link.is-active::before {
+  content: '';
+  position: absolute;
+  inset: 6px auto 6px 0;
+  width: 2px;
+  background: var(--color-accent);
+  box-shadow: var(--glow);
+}
+.side-kbd {
+  min-width: 18px;
+  padding: 2px 4px;
+  font: 600 9.5px/1 var(--font-mono);
+  text-align: center;
+  color: var(--color-subtle);
+  box-shadow: inset 0 0 0 1px var(--color-border);
+  opacity: 0;
+  transition: opacity 120ms ease-out;
+}
+/* Los atajos se descubren al pasar el ratón por la barra (no hacen ruido el resto del tiempo). */
+.sidebar:hover .side-kbd,
+.sidebar:focus-within .side-kbd {
+  opacity: 1;
+}
+.side-foot {
+  box-shadow: inset 0 1px 0 var(--color-border);
+}
