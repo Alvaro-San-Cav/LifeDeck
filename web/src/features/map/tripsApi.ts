@@ -6,7 +6,7 @@ import { isSupabaseConfigured, supabase } from '../../lib/supabase'
 import type { ISODate } from '../../types/db'
 import { usePlaces } from './api'
 import type { Pt } from './logic'
-import { awayNow, groupTrips, homeFrom, placeName, tripDates, tripDays, type LatLon, type Trip } from './trips'
+import { awayNow, groupTrips, hasLocality, homeFrom, placeName, tripDates, tripDays, type LatLon, type Trip } from './trips'
 
 /** Para saber si estabas lejos basta un punto cada 15 min. */
 const TRIP_STEP_S = 900
@@ -55,25 +55,34 @@ export function useTrips(today: ISODate, days = TRIP_WINDOW): TripsState {
     if (!pts || !places) return { trips: [], dates: new Set(), home: null, away: false, ready: false }
     const home = homeFrom(places, pts)
     if (!home) return { trips: [], dates: new Set(), home: null, away: false, ready: true }
-    const trips = groupTrips(tripDays(pts, home), pts)
+    const trips = groupTrips(tripDays(pts, home), pts, home)
     return { trips, dates: tripDates(trips), home, away: awayNow(pts, home), ready: true }
   }, [pts, places])
 }
 
-/** Ciudad del viaje (Nominatim a ~10 km: no hace falta más ni delata nada). */
+/**
+ * Ciudad del viaje (Nominatim a ~10 km: no hace falta más ni delata nada). Si a esa precisión el punto cae en el
+ * mar (Alicante redondeado a 38.3, -0.5) solo devuelve el país: entonces se pregunta a ~1 km.
+ */
 export function usePlaceName(at: LatLon | null) {
   const key = at ? `${at.lat.toFixed(1)},${at.lon.toFixed(1)}` : ''
   return useQuery({
-    queryKey: ['place-name', key],
+    queryKey: ['place-name', 2, key],
     enabled: Boolean(key),
     staleTime: Infinity,
     gcTime: Infinity,
     retry: 1,
     queryFn: async ({ signal }) => {
-      const p = new URLSearchParams({ format: 'jsonv2', lat: at!.lat.toFixed(1), lon: at!.lon.toFixed(1), zoom: '10', addressdetails: '1' })
-      const res = await fetch(`https://nominatim.openstreetmap.org/reverse?${p}`, { signal, headers: { 'Accept-Language': 'es' } })
-      if (!res.ok) throw new Error(`nominatim ${res.status}`)
-      return placeName(await res.json())
+      let name: string | null = null
+      for (const digits of [1, 2]) {
+        const p = new URLSearchParams({ format: 'jsonv2', lat: at!.lat.toFixed(digits), lon: at!.lon.toFixed(digits), zoom: '10', addressdetails: '1' })
+        const res = await fetch(`https://nominatim.openstreetmap.org/reverse?${p}`, { signal, headers: { 'Accept-Language': 'es' } })
+        if (!res.ok) throw new Error(`nominatim ${res.status}`)
+        const json = await res.json()
+        name = placeName(json) ?? name
+        if (hasLocality(json)) break
+      }
+      return name
     },
   })
 }

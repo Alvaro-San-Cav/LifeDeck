@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Pt } from './logic'
-import { awayNow, groupTrips, homeFrom, placeName, tripDates, tripDays } from './trips'
+import { awayNow, groupTrips, hasLocality, homeFrom, placeName, tripDates, tripDays } from './trips'
 
 const MAD = { lat: 40.4168, lon: -3.7038 }
 const VLC = { lat: 39.4699, lon: -0.3763 }
@@ -33,6 +33,23 @@ describe('modo viaje', () => {
     expect([...tripDates([t])]).toEqual(['2026-11-06', '2026-11-07', '2026-11-08'])
   })
 
+  it('el sitio del viaje es donde más tiempo pasaste, no el punto más lejano', () => {
+    const ALC = { lat: 38.3452, lon: -0.481 }
+    const ELX = { lat: 38.2669, lon: -0.6983 }
+    const pts = [
+      // Una excursión de una tarde algo más lejos (Elche) y el resto del viaje en Alicante.
+      ...Array.from({ length: 20 }, (_, i) => pt(`2026-11-20T${String(i).padStart(2, '0')}:10`, ALC)),
+      pt('2026-11-21T17:00', ELX),
+      pt('2026-11-21T17:15', ELX),
+      ...Array.from({ length: 20 }, (_, i) => pt(`2026-11-22T${String(i).padStart(2, '0')}:10`, ALC)),
+    ]
+    const [t] = groupTrips(tripDays(pts, MAD), pts, MAD)
+    expect(t.at.lat).toBeCloseTo(ALC.lat, 3)
+    expect(t.at.lon).toBeCloseTo(ALC.lon, 3)
+    // Sin casa (llamada antigua) se queda el punto más lejano.
+    expect(groupTrips(tripDays(pts, MAD), pts)[0].at).toBeDefined()
+  })
+
   it('separa viajes con días en casa en medio y ordena del más reciente', () => {
     const pts = [pt('2026-11-02T12:00', VLC), pt('2026-11-04T12:00', VLC)]
     expect(groupTrips(tripDays(pts, MAD), pts).map((t) => t.from)).toEqual(['2026-11-04', '2026-11-02'])
@@ -50,6 +67,10 @@ describe('modo viaje', () => {
   it('nombre del sitio', () => {
     expect(placeName({ address: { city: 'València', country: 'España', country_code: 'es' } })).toBe('València')
     expect(placeName({ address: { town: 'Porto', country: 'Portugal', country_code: 'pt' } })).toBe('Porto · Portugal')
+    expect(placeName({ address: { province: 'Alicante', country: 'España', country_code: 'es' } })).toBe('Alicante')
+    // En el mar, a 0,1°, Nominatim solo da el país: no vale como sitio y se pregunta con más precisión.
+    expect(hasLocality({ address: { country: 'España', country_code: 'es' } })).toBe(false)
+    expect(hasLocality({ address: { city: 'Alicante', country: 'España' } })).toBe(true)
     expect(placeName({})).toBeNull()
   })
 })

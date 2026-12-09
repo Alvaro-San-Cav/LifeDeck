@@ -283,6 +283,12 @@ export const STAY_RADIUS_M = 120
 /** Borde de una parada: puntos de sus extremos más lejos que esto (o 3× su distancia mediana) de su centro son ya el camino. */
 export const STAY_EDGE_M = 50
 export const STAY_MIN_MS = 8 * 60_000
+/** Silencio tras el último punto de una parada a partir del cual se da por hecho que seguías allí. */
+export const STAY_SILENT_MS = 5 * 60_000
+/** Paso andando (m/s) para estimar cuándo saliste de una parada tras un silencio. */
+const WALK_MS = 1.4
+/** Distancia máxima del primer punto tras el silencio para alargar la parada hasta él. */
+const STAY_EXIT_M = 500
 
 function centroid(pts: readonly Pt[]): { lat: number; lon: number } {
   let lat = 0
@@ -353,13 +359,21 @@ export function segments(points: readonly Pt[]): Segment[] {
       fit = fitStay(points.slice(a, b + 1))
     }
     if (points[b].t - points[a].t >= STAY_MIN_MS) {
-      stays.push({ kind: 'stay', from: points[a].t, to: points[b].t, lat: fit.lat, lon: fit.lon, spread: fit.spread, i: a, j: b })
+      // Quieto, iOS deja de mandar puntos (en el gimnasio, 45 min sin ninguno): la parada no acaba en el último
+      // punto sino al salir, que es la hora del siguiente menos lo que se tarda andando hasta él. Solo si ese
+      // siguiente punto queda cerca: lejos, lo mismo apagaste el móvil y no se sabe cuándo te fuiste.
+      let to = points[b].t
+      const nx = points[b + 1]
+      const out = nx ? dist(fit, nx) : Infinity
+      if (nx && nx.t - to > STAY_SILENT_MS && out <= STAY_EXIT_M) to = Math.max(to, nx.t - (out / WALK_MS) * 1000)
+      stays.push({ kind: 'stay', from: points[a].t, to, lat: fit.lat, lon: fit.lon, spread: fit.spread, i: a, j: b })
       i = b + 1
     } else i++
   }
   const out: Segment[] = []
   let k = 0
   // `fromStay` / `toStay`: el extremo es el borde de una parada (el último punto de la de salida, el primero de la de llegada).
+  let prev: Stay | undefined
   const pushMove = (a: number, b: number, fromStay: boolean, toStay: boolean) => {
     if (b <= a) return
     // Mismos metros que suma el total del día (drawPath): sin lecturas imprecisas ni el baile del GPS.
@@ -372,11 +386,14 @@ export function segments(points: readonly Pt[]): Segment[] {
     // Si no queda con qué medir (p. ej. todo lecturas de antena al acabar el día), la recta entre extremos.
     const m = path.length > 1 ? pathMeters([path]) : dist(points[a], points[b])
     if (m < 50) return
-    out.push({ kind: 'move', from: points[a].t, to: points[b].t, meters: m, motion: mode(points.slice(a, b + 1).map((p) => p.motion)), i: a, j: b })
+    // Tras una parada alargada por un silencio, el trayecto empieza al salir de ella.
+    const from = Math.max(points[a].t, prev?.to ?? -Infinity)
+    out.push({ kind: 'move', from, to: points[b].t, meters: m, motion: mode(points.slice(a, b + 1).map((p) => p.motion)), i: a, j: b })
   }
   for (const [n, s] of stays.entries()) {
     pushMove(k, s.i, n > 0, true)
     out.push(s)
+    prev = s
     k = s.j
   }
   if (points.length) pushMove(k, points.length - 1, stays.length > 0, false)

@@ -58,14 +58,37 @@ export interface Trip {
   to: string
   days: number
   maxKm: number
-  /** Dónde estuviste: el punto más lejano del viaje. */
+  /** Dónde estuviste: la zona lejos de casa donde pasaste más tiempo (no el punto más lejano, que puede ser la carretera). */
   at: LatLon
   /** Km recorridos durante el viaje (aprox., puntos cada pocos minutos). */
   travelledKm: number
 }
 
+/** Celda de ~2 km para juntar los puntos de un viaje por zonas. */
+const ZONE_DEG = 0.02
+
+/**
+ * Zona donde más tiempo pasaste del viaje, entre los puntos a más de `minKm` de casa (vienen cada ~15 min,
+ * así que contar puntos es contar tiempo). Su centro, para el nombre y el tiempo que hizo.
+ */
+function stayedAt(pts: readonly Pt[], home: LatLon, minKm: number): LatLon | null {
+  const zones = new Map<string, { n: number; lat: number; lon: number }>()
+  for (const p of pts) {
+    if (dist(home, p) / 1000 < minKm) continue
+    const k = `${Math.round(p.lat / ZONE_DEG)}:${Math.round(p.lon / ZONE_DEG)}`
+    const z = zones.get(k) ?? { n: 0, lat: 0, lon: 0 }
+    z.n++
+    z.lat += p.lat
+    z.lon += p.lon
+    zones.set(k, z)
+  }
+  let best: { n: number; lat: number; lon: number } | null = null
+  for (const z of zones.values()) if (!best || z.n > best.n) best = z
+  return best ? { lat: best.lat / best.n, lon: best.lon / best.n } : null
+}
+
 /** Agrupa días seguidos fuera en viajes, del más reciente al más antiguo. */
-export function groupTrips(days: readonly TripDay[], points: readonly Pt[]): Trip[] {
+export function groupTrips(days: readonly TripDay[], points: readonly Pt[], home?: LatLon, minKm = TRIP_KM): Trip[] {
   const out: Trip[] = []
   let cur: TripDay[] = []
   const flush = () => {
@@ -79,7 +102,7 @@ export function groupTrips(days: readonly TripDay[], points: readonly Pt[]): Tri
     })
     let m = 0
     for (let i = 1; i < pts.length; i++) m += dist(pts[i - 1], pts[i])
-    out.push({ from, to, days: cur.length, maxKm: far.maxKm, at: far.far, travelledKm: Math.round(m / 1000) })
+    out.push({ from, to, days: cur.length, maxKm: far.maxKm, at: (home && stayedAt(pts, home, minKm)) || far.far, travelledKm: Math.round(m / 1000) })
     cur = []
   }
   for (const d of days) {
@@ -111,7 +134,13 @@ export function tripDates(trips: readonly Trip[]): Set<string> {
 export function placeName(json: unknown): string | null {
   const a = (json as { address?: Record<string, string> } | null)?.address
   if (!a) return null
-  const city = a.city ?? a.town ?? a.village ?? a.municipality ?? a.county ?? a.state ?? null
+  const city = a.city ?? a.town ?? a.village ?? a.municipality ?? a.county ?? a.province ?? a.state ?? null
   if (!city) return a.country ?? null
   return a.country_code && a.country_code !== 'es' && a.country ? `${city} · ${a.country}` : city
+}
+
+/** ¿La respuesta de Nominatim nombra algo más concreto que el país? */
+export function hasLocality(json: unknown): boolean {
+  const a = (json as { address?: Record<string, string> } | null)?.address
+  return Boolean(a && (a.city ?? a.town ?? a.village ?? a.municipality ?? a.county ?? a.province ?? a.state))
 }

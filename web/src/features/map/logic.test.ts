@@ -60,6 +60,22 @@ describe('segments', () => {
     expect(st.stays).toBe(2)
     expect(st.first).toBe(T0)
   })
+  it('quieto en el gimnasio iOS deja de mandar puntos: la parada dura hasta que sales, no hasta el último punto', () => {
+    // 12 min de puntos, 45 min sin ninguno y el siguiente ya a ~220 m (andando hacia casa).
+    const gym = Array.from({ length: 7 }, (_, i) => p(i * 2, WORK.lat + (i % 2) * 0.0001, WORK.lon))
+    const back = Array.from({ length: 6 }, (_, i) => p(58 + i, WORK.lat + 0.002 + i * 0.001, WORK.lon, 'walking'))
+    const s = segments([...gym, ...back])
+    expect(s.map((x) => x.kind)).toEqual(['stay', 'move'])
+    // Sale ~2,6 min antes del primer punto de vuelta (222 m a 1,4 m/s): ~55 min de parada.
+    expect((s[0].to - s[0].from) / MIN).toBeGreaterThan(54)
+    expect(s[0].to).toBeLessThan(back[0].t)
+    expect(s[1].from).toBe(s[0].to)
+  })
+  it('un silencio seguido de un punto lejos (móvil apagado) no alarga la parada', () => {
+    const stay = Array.from({ length: 6 }, (_, i) => p(i * 2, WORK.lat, WORK.lon))
+    const s = segments([...stay, p(40, WORK.lat + 0.01, WORK.lon, 'driving'), p(41, WORK.lat + 0.02, WORK.lon, 'driving')])
+    expect(s[0].to).toBe(stay[5].t)
+  })
   it('los km del trayecto no cuentan lecturas imprecisas: cuadran con el total del día', () => {
     // Lectura de wifi (150 m de error) desviada ~170 m al este, 3 s después de un punto bueno del trayecto.
     const wifi: Pt = { ...p(0, HOME.lat + 0.01, HOME.lon + 0.002), t: day[7].t + 3000, acc: 150 }
