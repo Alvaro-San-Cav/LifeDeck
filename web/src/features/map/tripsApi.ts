@@ -1,12 +1,14 @@
 // Datos del modo viaje: puntos muy aligerados de los últimos meses, casa, viajes, nombre del sitio y música.
 import { useMemo } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { addDays } from '../../lib/dates'
+import { useSleepLogs } from '../sleep/api'
 import { fetchPagesParallel } from '../../lib/paginate'
 import { isSupabaseConfigured, supabase } from '../../lib/supabase'
 import type { ISODate } from '../../types/db'
 import { usePlaces } from './api'
 import type { Pt } from './logic'
-import { awayNow, groupTrips, hasLocality, homeFrom, placeName, tripDates, tripDays, type LatLon, type Trip } from './trips'
+import { awayNow, groupTrips, hasLocality, homeFrom, placeName, tripDates, tripDays, type LatLon, type Span, type Trip, type Zone } from './trips'
 
 /** Para saber si estabas lejos basta un punto cada 15 min. */
 const TRIP_STEP_S = 900
@@ -48,43 +50,84 @@ export interface TripsState {
   ready: boolean
 }
 
+const NO_LOGS: never[] = []
+
 export function useTrips(today: ISODate, days = TRIP_WINDOW): TripsState {
   const pts = useTripPoints(today, days).data
   const places = usePlaces().data
+  const sleepQ = useSleepLogs({ from: addDays(today, -days), to: addDays(today, 1) })
+  // Sin sueño (falla la consulta) se sigue: las noches sin registro usan el horario por defecto.
+  const logs = sleepQ.data ?? (sleepQ.isError ? NO_LOGS : undefined)
   return useMemo(() => {
-    if (!pts || !places) return { trips: [], dates: new Set(), home: null, away: false, ready: false }
+    if (!pts || !places || !logs) return { trips: [], dates: new Set(), home: null, away: false, ready: false }
     const home = homeFrom(places, pts)
     if (!home) return { trips: [], dates: new Set(), home: null, away: false, ready: true }
-    const trips = groupTrips(tripDays(pts, home), pts, home)
+    const nights: Span[] = logs.filter((l) => l.bed_at && l.wake_at).map((l) => ({ from: Date.parse(l.bed_at!), to: Date.parse(l.wake_at!) }))
+    const trips = groupTrips(tripDays(pts, home), pts, home, nights)
     return { trips, dates: tripDates(trips), home, away: awayNow(pts, home), ready: true }
-  }, [pts, places])
+  }, [pts, places, logs])
+}
+
+/** Nominatim pide como mucho una consulta por segundo. */
+const NOMINATIM_GAP_MS = 1100
+let lastNominatim = 0
+
+async function reverse(lat: string, lon: string, signal: AbortSignal): Promise<unknown> {
+  const wait = lastNominatim + NOMINATIM_GAP_MS - Date.now()
+  if (wait > 0) await new Promise((r) => setTimeout(r, wait))
+  lastNominatim = Date.now()
+  const p = new URLSearchParams({ format: 'jsonv2', lat, lon, zoom: '14', addressdetails: '1' })
+  const res = await fetch(`https://nominatim.openstreetmap.org/reverse?${p}`, { signal, headers: { 'Accept-Language': 'es' } })
+  if (!res.ok) throw new Error(`nominatim ${res.status}`)
+  return res.json()
+}
+
+/** Población de una zona (a ~1 km; zoom 14 para que el centro de la ciudad no salga vacío), guardada para siempre: las mismas zonas se repiten entre viajes y visitas. */
+function zoneName(qc: QueryClient, z: LatLon, signal: AbortSignal): Promise<string | null> {
+  const lat = z.lat.toFixed(2)
+  const lon = z.lon.toFixed(2)
+  return qc.ensureQueryData({
+    queryKey: ['place-name-at', lat, lon],
+    staleTime: Infinity,
+    gcTime: Infinity,
+    queryFn: async () => {
+      const json = await reverse(lat, lon, signal)
+      return hasLocality(json) ? placeName(json) : null
+    },
+  })
 }
 
 /**
- * Ciudad del viaje (Nominatim a ~10 km: no hace falta más ni delata nada). Si a esa precisión el punto cae en el
- * mar (Alicante redondeado a 38.3, -0.5) solo devuelve el país: entonces se pregunta a ~1 km.
+ * Nombre del viaje: la población donde más horas pasaste despierto. Cada zona de ~1 km se nombra con Nominatim y
+ * se suman sus horas por población (una ciudad grande son varias zonas; el pueblo del hotel, una sola).
  */
-export function usePlaceName(at: LatLon | null) {
-  const key = at ? `${at.lat.toFixed(1)},${at.lon.toFixed(1)}` : ''
+export function usePlaceName(trip: Pick<Trip, 'zones' | 'at'> | null) {
+  const qc = useQueryClient()
+  const zones: Zone[] = trip ? (trip.zones.length ? trip.zones : [{ ...trip.at, ms: 1 }]) : []
+  const key = zones.map((z) => `${z.lat.toFixed(2)},${z.lon.toFixed(2)}:${Math.round(z.ms / 60_000)}`).join('|')
   return useQuery({
-    queryKey: ['place-name', 2, key],
-    enabled: Boolean(key),
+    queryKey: ['place-name', 3, key],
+    enabled: zones.length > 0,
     staleTime: Infinity,
     gcTime: Infinity,
     retry: 1,
     queryFn: async ({ signal }) => {
-      let name: string | null = null
-      for (const digits of [1, 2]) {
-        const p = new URLSearchParams({ format: 'jsonv2', lat: at!.lat.toFixed(digits), lon: at!.lon.toFixed(digits), zoom: '10', addressdetails: '1' })
-        const res = await fetch(`https://nominatim.openstreetmap.org/reverse?${p}`, { signal, headers: { 'Accept-Language': 'es' } })
-        if (!res.ok) throw new Error(`nominatim ${res.status}`)
-        const json = await res.json()
-        name = placeName(json) ?? name
-        if (hasLocality(json)) break
+      const hours = new Map<string, number>()
+      for (const z of zones) {
+        const name = await zoneName(qc, z, signal)
+        if (name) hours.set(name, (hours.get(name) ?? 0) + z.ms)
       }
-      return name
+      return bestName(hours)
     },
   })
+}
+
+/** La población con más tiempo, o null si ninguna zona tenía nombre. */
+export function bestName(hours: ReadonlyMap<string, number>): string | null {
+  let best: string | null = null
+  let ms = -1
+  for (const [k, v] of hours) if (v > ms) [best, ms] = [k, v]
+  return best
 }
 
 /** Lo que más sonó durante el viaje. */

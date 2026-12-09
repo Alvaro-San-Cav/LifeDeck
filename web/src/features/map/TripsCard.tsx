@@ -14,7 +14,7 @@ import { TRIP_WINDOW, usePlaceName, useTripMusic, useTrips } from './tripsApi'
 const fmtD = (d: string) => new Date(`${d}T12:00`).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' })
 
 function TripRow({ trip, today, away }: { trip: Trip; today: string; away: boolean }) {
-  const name = usePlaceName(trip.at).data
+  const name = usePlaceName(trip).data
   // El día de vuelta también tiene puntos lejos: «ahora» solo mientras la última posición siga fuera.
   const now = trip.to === today && away
   const w = useWeather(trip.at, trip.from, now ? addDays(today, 1) : trip.to, today).data

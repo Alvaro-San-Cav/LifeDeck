@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Pt } from './logic'
-import { awayNow, groupTrips, hasLocality, homeFrom, placeName, tripDates, tripDays } from './trips'
+import { awakeZones, awayNow, groupTrips, hasLocality, homeFrom, placeName, sleepSpans, tripDates, tripDays } from './trips'
 
 const MAD = { lat: 40.4168, lon: -3.7038 }
 const VLC = { lat: 39.4699, lon: -0.3763 }
@@ -48,6 +48,41 @@ describe('modo viaje', () => {
     expect(t.at.lon).toBeCloseTo(ALC.lon, 3)
     // Sin casa (llamada antigua) se queda el punto más lejano.
     expect(groupTrips(tripDays(pts, MAD), pts)[0].at).toBeDefined()
+  })
+
+  it('gana donde pasas el día despierto, no el pueblo del hotel', () => {
+    const ORIO = { lat: 43.2985, lon: -2.0745 }
+    const DSS = { lat: 43.3205, lon: -1.9855 }
+    const DSS2 = { lat: 43.3165, lon: -1.9785 }
+    const pts = [
+      // Noche y mañana en el hotel (un punto cada 15 min: 21:00 → 13:45).
+      ...Array.from({ length: 68 }, (_, i) => pt(new Date(new Date('2026-11-20T21:00').getTime() + i * 15 * 60_000).toISOString(), ORIO)),
+      // Tarde y noche en la ciudad, con pocos puntos (quieto, iOS calla) y en dos zonas.
+      pt('2026-11-21T14:15', DSS),
+      pt('2026-11-21T17:00', DSS2),
+      pt('2026-11-21T20:00', DSS),
+      pt('2026-11-21T23:30', DSS2),
+      pt('2026-11-22T01:45', ORIO),
+    ]
+    const sleep = sleepSpans([{ from: new Date('2026-11-21T01:30').getTime(), to: new Date('2026-11-21T10:00').getTime() }], '2026-11-20', '2026-11-22')
+    const zones = awakeZones(pts, MAD, 100, sleep)
+    const near = (z: { lat: number }, at: { lat: number }) => Math.abs(z.lat - at.lat) < 0.01
+    const hours = (at: { lat: number }) => zones.filter((z) => near(z, at)).reduce((a, z) => a + z.ms, 0) / 3_600_000
+    // Ciudad: 14:15 → 23:30 y media hora más (el siguiente punto ya es el hotel) = 9,75 h.
+    // Hotel despierto: 21:00–01:30 y 10:00–14:15 ≈ 8,75 h (sin la noche).
+    expect(hours(DSS)).toBeCloseTo(9.75, 1)
+    expect(hours(ORIO)).toBeCloseTo(8.75, 1)
+    expect(hours(ORIO)).toBeLessThan(hours(DSS))
+    // Contando la noche ganaba el hotel.
+    const all = awakeZones(pts, MAD, 100, [])
+    expect(all[0].lat).toBeCloseTo(ORIO.lat, 2)
+  })
+
+  it('noches sin registro de sueño: de 0:30 a 8:30', () => {
+    const night = { from: new Date('2026-11-21T01:00').getTime(), to: new Date('2026-11-21T09:00').getTime() }
+    const spans = sleepSpans([night], '2026-11-21', '2026-11-21')
+    expect(spans).toHaveLength(2)
+    expect(spans[1]).toEqual({ from: new Date('2026-11-22T00:30').getTime(), to: new Date('2026-11-22T08:30').getTime() })
   })
 
   it('separa viajes con días en casa en medio y ordena del más reciente', () => {

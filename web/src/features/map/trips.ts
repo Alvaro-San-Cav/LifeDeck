@@ -58,37 +58,77 @@ export interface Trip {
   to: string
   days: number
   maxKm: number
-  /** Dónde estuviste: la zona lejos de casa donde pasaste más tiempo (no el punto más lejano, que puede ser la carretera). */
+  /** Dónde estuviste: la zona lejos de casa con más horas despierto (no el punto más lejano, que puede ser la carretera). */
   at: LatLon
+  /** Zonas con más horas despierto, para nombrar el viaje por la población donde más estuviste. */
+  zones: Zone[]
   /** Km recorridos durante el viaje (aprox., puntos cada pocos minutos). */
   travelledKm: number
 }
 
-/** Celda de ~2 km para juntar los puntos de un viaje por zonas. */
-const ZONE_DEG = 0.02
+/** Celda de ~1 km para juntar los puntos de un viaje por zonas (luego se suman por población al ponerles nombre). */
+const ZONE_DEG = 0.01
+/** Hasta este salto entre dos puntos seguidos se entiende que seguías en el sitio (iOS calla si estás quieto). */
+const SAME_ZONE_M = 2000
+/** Con el siguiente punto lejos, un punto vale como mucho esto (ibas de camino). */
+const MAX_POINT_MS = 30 * 60_000
+/** Zonas que se guardan por viaje para nombrarlo. */
+const MAX_ZONES = 6
+
+export interface Span {
+  from: number
+  to: number
+}
+
+export interface Zone extends LatLon {
+  /** Tiempo despierto en la zona. */
+  ms: number
+}
+
+const overlap = (a: number, b: number, spans: readonly Span[]) => spans.reduce((s, x) => s + Math.max(0, Math.min(b, x.to) - Math.max(a, x.from)), 0)
 
 /**
- * Zona donde más tiempo pasaste del viaje, entre los puntos a más de `minKm` de casa (vienen cada ~15 min,
- * así que contar puntos es contar tiempo). Su centro, para el nombre y el tiempo que hizo.
+ * Horas despierto por zona de ~1 km, entre los puntos a más de `minKm` de casa, de más a menos. Cada punto vale
+ * el tiempo hasta el siguiente si sigue cerca (quieto, iOS apenas manda puntos) y como mucho 30 min si no;
+ * se resta lo que caiga dentro de `sleep`, para que no gane el hotel sino donde pasaste el día.
  */
-function stayedAt(pts: readonly Pt[], home: LatLon, minKm: number): LatLon | null {
-  const zones = new Map<string, { n: number; lat: number; lon: number }>()
-  for (const p of pts) {
+export function awakeZones(pts: readonly Pt[], home: LatLon, minKm: number, sleep: readonly Span[]): Zone[] {
+  const zones = new Map<string, { ms: number; lat: number; lon: number; n: number }>()
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i]
     if (dist(home, p) / 1000 < minKm) continue
+    const nx = pts[i + 1]
+    const end = !nx ? p.t + 60_000 : dist(p, nx) <= SAME_ZONE_M ? nx.t : Math.min(nx.t, p.t + MAX_POINT_MS)
+    const ms = Math.max(0, end - p.t - overlap(p.t, end, sleep))
     const k = `${Math.round(p.lat / ZONE_DEG)}:${Math.round(p.lon / ZONE_DEG)}`
-    const z = zones.get(k) ?? { n: 0, lat: 0, lon: 0 }
-    z.n++
+    const z = zones.get(k) ?? { ms: 0, lat: 0, lon: 0, n: 0 }
+    z.ms += ms
     z.lat += p.lat
     z.lon += p.lon
+    z.n++
     zones.set(k, z)
   }
-  let best: { n: number; lat: number; lon: number } | null = null
-  for (const z of zones.values()) if (!best || z.n > best.n) best = z
-  return best ? { lat: best.lat / best.n, lon: best.lon / best.n } : null
+  return [...zones.values()]
+    .filter((z) => z.ms > 0)
+    .map((z) => ({ lat: z.lat / z.n, lon: z.lon / z.n, ms: z.ms }))
+    .sort((a, b) => b.ms - a.ms)
+}
+
+/**
+ * Horas de sueño de las noches que tocan el viaje: las registradas y, si falta alguna noche, de 0:30 a 8:30.
+ * `nights` = [cama, despertar] en ms; `from`/`to` = fechas del viaje.
+ */
+export function sleepSpans(nights: readonly Span[], from: string, to: string): Span[] {
+  const out = [...nights]
+  for (let d = from; d <= nextDay(to); d = nextDay(d)) {
+    const def = { from: new Date(`${d}T00:30`).getTime(), to: new Date(`${d}T08:30`).getTime() }
+    if (!nights.some((n) => n.from < def.to && n.to > def.from)) out.push(def)
+  }
+  return out
 }
 
 /** Agrupa días seguidos fuera en viajes, del más reciente al más antiguo. */
-export function groupTrips(days: readonly TripDay[], points: readonly Pt[], home?: LatLon, minKm = TRIP_KM): Trip[] {
+export function groupTrips(days: readonly TripDay[], points: readonly Pt[], home?: LatLon, nights: readonly Span[] = [], minKm = TRIP_KM): Trip[] {
   const out: Trip[] = []
   let cur: TripDay[] = []
   const flush = () => {
@@ -102,7 +142,8 @@ export function groupTrips(days: readonly TripDay[], points: readonly Pt[], home
     })
     let m = 0
     for (let i = 1; i < pts.length; i++) m += dist(pts[i - 1], pts[i])
-    out.push({ from, to, days: cur.length, maxKm: far.maxKm, at: (home && stayedAt(pts, home, minKm)) || far.far, travelledKm: Math.round(m / 1000) })
+    const zones = home ? awakeZones(pts, home, minKm, sleepSpans(nights, from, to)).slice(0, MAX_ZONES) : []
+    out.push({ from, to, days: cur.length, maxKm: far.maxKm, at: zones[0] ?? far.far, zones, travelledKm: Math.round(m / 1000) })
     cur = []
   }
   for (const d of days) {
