@@ -994,6 +994,17 @@ a.press,
   animation: none !important;
 }
 
+/* Captura rápida: el borde se enciende al escribir (acento) y al grabar (rojo). Fuera de @layer como .panel. */
+.capture-box {
+  transition: box-shadow 150ms ease;
+}
+.capture-box:focus-within {
+  box-shadow: inset 0 0 0 1px var(--color-accent);
+}
+.capture-box[data-recording] {
+  box-shadow: inset 0 0 0 1px var(--color-danger);
+}
+
 /* Esqueleto de carga. No combinar con .panel (ambos usan ::after). */
 .skel {
   position: relative;

@@ -22,12 +22,27 @@ import { useJournal, useUpsertJournal } from '../journal/api'
 import { useUpdateSleepLog } from '../sleep/api'
 import { useLogWeight, useSaveWorkout } from '../training/api'
 import { useLinkPlace, usePlaces } from '../map/api'
+import { fmtInt } from '../map/logic'
 import { contactPlaces } from '../map/places'
 import { MAX_CAPTURE, captureErrorText, useCaptureConfigured, useInterpret } from './api'
 import { actionLabel, askedNames, defaultPicks, newContacts, planWrites, resolveAction, type CaptureAction, type CaptureResult, type Picks } from './apply'
 import { mmss, useDictation, useRecorder } from './voice'
 
 // ---------- Barra ----------
+
+/** Ejemplos del placeholder: cortos para que quepa en una línea en el móvil; van rotando con la caja vacía. */
+const EXAMPLES = ['café y creatina', '12 € en el súper', 'mañana llamar al dentista', 'Marta ya no fuma', 'he dormido fatal', 'pierna, 40 min']
+const EXAMPLE_MS = 4000
+
+function useExample(active: boolean): string {
+  const [i, setI] = useState(0)
+  useEffect(() => {
+    if (!active) return
+    const id = setInterval(() => setI((x) => (x + 1) % EXAMPLES.length), EXAMPLE_MS)
+    return () => clearInterval(id)
+  }, [active])
+  return EXAMPLES[i]
+}
 
 export function CaptureBar({ today }: { today: string }) {
   const [text, setText] = useState('')
@@ -39,6 +54,7 @@ export function CaptureBar({ today }: { today: string }) {
     interpret.mutate(t, { onSuccess: (r) => setResult({ r, text: t, n: Date.now() }) })
   }
   // Nota de voz: lo transcrito se suma a lo escrito y se manda a interpretar sin más pasos (luego se confirma igual).
+  const example = useExample(text === '')
   const textRef = useRef(text)
   useEffect(() => {
     textRef.current = text
@@ -58,64 +74,95 @@ export function CaptureBar({ today }: { today: string }) {
   const voiceError = voice === 'record' ? recorder.error : dictation.error && !dictation.listening ? dictation.error : null
 
   const submit = () => send(text.trim())
+  const has = text.trim().length > 0
+  // Enviar solo aparece con algo que mandar (sin bloque apagado ocupando sitio); el micro siempre, porque la nota
+  // de voz se suma a lo escrito. Sin micro, el botón de enviar se queda (apagado) para que se vea cómo mandar.
+  const showSend = has || interpret.isPending || !voice
+  const near = text.length >= MAX_CAPTURE * 0.8
 
   return (
     <div className="mt-2">
       <form
-        className="panel cut-sm flex items-end gap-1.5 p-1.5"
+        className="panel capture-box cut-sm flex flex-col"
+        data-recording={recording || undefined}
         onSubmit={(e) => {
           e.preventDefault()
           submit()
         }}
       >
-        <Sparkles size={16} aria-hidden className="mb-3 ml-1.5 shrink-0 text-accent" />
-        <textarea
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            // Intro envía; Mayús+Intro, salto de línea.
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault()
-              submit()
-            }
-          }}
-          rows={1}
-          maxLength={MAX_CAPTURE}
-          enterKeyHint="send"
-          aria-label="Captura rápida"
-          placeholder={
-            recording
-              ? voice === 'record'
-                ? `Grabando ${mmss(recorder.seconds)} · pulsa el micro para terminar`
-                : 'Te escucho…'
-              : busyVoice
-                ? 'Pasando el audio a texto…'
-                : voice
-                  ? 'Apunta algo: «café y creatina», «12 € en el súper», «mañana llamar al dentista», «Marta ya no fuma»'
-                  : 'Escribe o dicta con el micro del teclado: «he comido con Marta…»'
-          }
-          className="max-h-48 min-h-10 min-w-0 flex-1 resize-none bg-transparent px-1.5 py-2.5 text-[14px] leading-5 text-text outline-none [field-sizing:content] placeholder:text-subtle"
-        />
-        {voice && (
-          <button
-            type="button"
-            onClick={voice === 'record' ? recorder.toggle : dictation.toggle}
-            disabled={busyVoice}
-            aria-label={recording ? (voice === 'record' ? 'Terminar la nota de voz' : 'Parar el dictado') : voice === 'record' ? 'Grabar nota de voz' : 'Dictar'}
-            aria-pressed={recording}
-            className={cx('press cut-sm flex h-10 w-10 shrink-0 items-center justify-center', recording ? 'animate-pulse bg-danger text-on-accent' : 'text-muted')}
-          >
-            {busyVoice ? <Loader2 size={18} className="animate-spin" /> : recording && voice === 'record' ? <Square size={15} fill="currentColor" /> : <Mic size={18} />}
-          </button>
+        <div className="flex items-end gap-1 p-1">
+          <span className="flex h-10 w-8 shrink-0 items-center justify-center" aria-hidden>
+            <Sparkles size={16} className={cx('text-accent', interpret.isPending && 'animate-pulse')} />
+          </span>
+          <textarea
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              // Intro envía; Mayús+Intro, salto de línea.
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault()
+                submit()
+              }
+            }}
+            rows={1}
+            maxLength={MAX_CAPTURE}
+            enterKeyHint="send"
+            readOnly={interpret.isPending}
+            aria-label="Captura rápida"
+            aria-describedby={near ? 'capture-count' : undefined}
+            placeholder={busyVoice ? 'Pasando el audio a texto…' : recording ? '' : `Apunta algo: «${example}»`}
+            className={cx(
+              'max-h-48 min-h-10 min-w-0 flex-1 resize-none bg-transparent px-1 py-2.5 text-[14px] leading-5 text-text outline-none [field-sizing:content] placeholder:text-subtle',
+              interpret.isPending && 'text-muted',
+            )}
+          />
+          {voice && (
+            <button
+              type="button"
+              onClick={voice === 'record' ? recorder.toggle : dictation.toggle}
+              disabled={busyVoice || interpret.isPending}
+              aria-label={recording ? (voice === 'record' ? 'Terminar la nota de voz' : 'Parar el dictado') : voice === 'record' ? 'Grabar nota de voz' : 'Dictar'}
+              aria-pressed={recording}
+              className={cx(
+                'press cut-sm flex h-10 w-10 shrink-0 items-center justify-center transition-colors',
+                recording ? 'bg-danger text-on-accent' : 'text-muted hover:text-text',
+              )}
+            >
+              {busyVoice ? <Loader2 size={18} className="animate-spin" /> : recording && voice === 'record' ? <Square size={14} fill="currentColor" /> : <Mic size={18} />}
+            </button>
+          )}
+          {showSend && (
+            <button
+              type="submit"
+              disabled={!has || interpret.isPending}
+              aria-label="Interpretar"
+              className={cx(
+                'press cut-sm flex h-10 w-10 shrink-0 items-center justify-center transition-colors',
+                has || interpret.isPending ? 'bg-accent text-on-accent' : 'text-subtle',
+              )}
+            >
+              {interpret.isPending ? <Loader2 size={18} className="animate-spin" /> : <Send size={17} />}
+            </button>
+          )}
+        </div>
+        {(recording || interpret.isPending || near) && (
+          <div className="flex items-center gap-2 border-t border-border px-3 py-1.5 font-mono text-[11px] text-muted" aria-live="polite">
+            {recording ? (
+              <>
+                <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-danger" aria-hidden />
+                <span className="text-text tabular-nums">{voice === 'record' ? `Grabando ${mmss(recorder.seconds)}` : 'Te escucho…'}</span>
+                <span className="truncate">· {voice === 'record' ? 'pulsa ■ para terminar' : 'pulsa el micro para parar'}</span>
+              </>
+            ) : interpret.isPending ? (
+              <span>Interpretando…</span>
+            ) : null}
+            {near && (
+              <span id="capture-count" className={cx('ml-auto tabular-nums', text.length >= MAX_CAPTURE && 'text-danger')}>
+                {fmtInt(text.length)}/{fmtInt(MAX_CAPTURE)}
+              </span>
+            )}
+          </div>
         )}
-        <button
-          type="submit"
-          disabled={!text.trim() || interpret.isPending}
-          aria-label="Interpretar"
-          className="press cut-sm flex h-10 w-10 shrink-0 items-center justify-center bg-accent text-on-accent disabled:opacity-40"
-        >
-          {interpret.isPending ? <Loader2 size={18} className="animate-spin" /> : <Send size={17} />}
-        </button>
       </form>
       {voiceError && (
         <p role="alert" className="mt-1 px-1 text-xs text-danger">

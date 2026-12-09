@@ -29,6 +29,55 @@ describe('CaptureBar', () => {
   })
 })
 
+describe('barra', () => {
+  it('enviar aparece solo con texto; sin micro se queda apagado a la vista', async () => {
+    const { fireEvent } = await import('@testing-library/react')
+    ;(globalThis as Record<string, unknown>).webkitSpeechRecognition = class {
+      start() {}
+      stop() {}
+    }
+    configured = true
+    const { unmount } = render(<CaptureBar today="2026-12-01" />)
+    expect(screen.queryByRole('button', { name: 'Interpretar' })).toBeNull()
+    fireEvent.change(screen.getByRole('textbox', { name: 'Captura rápida' }), { target: { value: 'café' } })
+    expect(screen.getByRole('button', { name: 'Interpretar' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Dictar' })).toBeInTheDocument()
+    unmount()
+    delete (globalThis as Record<string, unknown>).webkitSpeechRecognition
+    render(<CaptureBar today="2026-12-01" />)
+    expect(screen.getByRole('button', { name: 'Interpretar' })).toBeDisabled()
+  })
+
+  it('el contador sale al acercarse al límite', async () => {
+    const { fireEvent } = await import('@testing-library/react')
+    configured = true
+    render(<CaptureBar today="2026-12-01" />)
+    const box = screen.getByRole('textbox', { name: 'Captura rápida' })
+    fireEvent.change(box, { target: { value: 'x'.repeat(100) } })
+    expect(screen.queryByText(/\/2\.000/)).toBeNull()
+    fireEvent.change(box, { target: { value: 'x'.repeat(1700) } })
+    expect(screen.getByText('1.700/2.000')).toBeInTheDocument()
+  })
+
+  it('al dictar enseña que está escuchando aunque ya haya texto', async () => {
+    const { fireEvent } = await import('@testing-library/react')
+    ;(globalThis as Record<string, unknown>).webkitSpeechRecognition = class {
+      onresult = null
+      onerror = null
+      onend = null
+      start() {}
+      stop() {}
+    }
+    configured = true
+    render(<CaptureBar today="2026-12-01" />)
+    fireEvent.change(screen.getByRole('textbox', { name: 'Captura rápida' }), { target: { value: 'café' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Dictar' }))
+    expect(await screen.findByText('Te escucho…')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Parar el dictado' })).toHaveAttribute('aria-pressed', 'true')
+    delete (globalThis as Record<string, unknown>).webkitSpeechRecognition
+  })
+})
+
 describe('dictado', () => {
   it('explica el error del micro (y calla al cancelar)', async () => {
     const { dictationErrorText } = await import('./voice')
