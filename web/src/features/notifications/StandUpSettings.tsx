@@ -49,7 +49,7 @@ export function StandUpSettings() {
       La hora de fin tiene que ser posterior a la de inicio.
     </span>
   ) : auto ? (
-    'Salta cuando llevas el intervalo sentado según el ordenador (5 min sin teclado ni ratón cuentan como levantarte), el GPS de Overland o tu Garmin (pasos y pulso); cualquiera que te vea moverte reinicia la cuenta y tras un entreno no avisa durante 1 h. Garmin se consulta cada 15 min (llega cuando el reloj sincroniza con Garmin Connect). Sin datos recientes de ninguno, se usa el horario fijo. Con tu horario de trabajo puesto (en Agenda) solo avisa dentro de él, y nunca en festivos ni días libres. Necesita los avisos activados en este dispositivo.'
+    'Salta cuando llevas el intervalo sentado según el ordenador o tu Garmin. Cualquiera que te vea moverte (también el GPS de Overland) reinicia la cuenta; 5 min sin teclado ni ratón cuentan como levantarte salvo que el reloj no viera pasos al volante no avisa, y tras un entreno tampoco durante 1 h. Garmin se consulta cada 15 min (llega cuando el reloj sincroniza con Garmin Connect). Sin datos recientes del ordenador ni del reloj, se usa el horario fijo. Con tu horario de trabajo puesto (en Agenda) solo avisa dentro de él, y nunca en festivos ni días libres. Necesita los avisos activados en este dispositivo.'
   ) : (
     'Un aviso cada intervalo dentro de tu horario para levantarte, estirar y caminar 2 minutos. Con tu horario de trabajo puesto (en Agenda) solo avisa dentro de él, y nunca en festivos ni días libres. Necesita los avisos activados en este dispositivo.'
   )

@@ -222,35 +222,31 @@ export function standUpSlots(settings: Pick<NudgeSettings, 'stand_up_every_min' 
 
 // ---------- levantarse en modo automático (GPS de Overland) ----------
 
-/** Movimientos de iOS que cuentan como "no estás sentado en la mesa" (conducir también corta la racha). */
-export const MOVING_MOTIONS = ['walking', 'running', 'cycling', 'automotive', 'driving'] as const
+/** Movimientos de iOS que cuentan como levantarte. Conducir no: vas sentado. */
+export const MOVING_MOTIONS = ['walking', 'running', 'cycling'] as const
+export const DRIVING_MOTIONS = ['automotive', 'driving'] as const
 /** Velocidad GPS (m/s) que cuenta como movimiento si la precisión es buena (<= MOVING_MAX_ACC m). */
 export const MOVING_SPEED = 1
+/** Más rápido que esto sin andar ni correr es un vehículo, no un paseo. */
+export const WALK_MAX_SPEED = 3
+/** A partir de aquí (m/s) vas en vehículo aunque iOS no lo diga. */
+export const VEHICLE_SPEED = 7
+/** Último punto GPS más viejo que esto: ya no se sabe si sigues al volante. */
+const DRIVING_FRESH_MIN = 10
 export const MOVING_MAX_ACC = 20
-/** Si el último punto es más viejo que esto, no sabemos qué haces: se usa el horario fijo. */
+/** Margen de datos atrasados al decidir cuánto GPS hacia atrás hay que leer. */
 export const MOTION_FRESH_MIN = 30
 /** Margen para el jitter del cron al comparar con el último aviso. */
 const RESEND_SLACK_MIN = 5
 
-export interface MotionSummary {
-  /** Primer punto de la ventana consultada (ISO). */
-  first: string | null
-  /** Último punto recibido (ISO). */
-  last: string | null
-  /** Último punto en movimiento (ISO), o null si no te has movido en la ventana. */
-  lastMoving: string | null
-}
-
-/**
- * Minutos seguidos quieto hasta el último punto, o null si los datos no están al día.
- * La racha empieza en el último movimiento (o en el primer punto de la ventana si no hubo ninguno).
- */
-export function sittingMinutes(m: MotionSummary, now: Date, freshMin = MOTION_FRESH_MIN): number | null {
-  if (!m.last || !m.first) return null
-  const last = Date.parse(m.last)
-  if (!Number.isFinite(last) || now.getTime() - last > freshMin * 60_000) return null
-  const start = Math.max(Date.parse(m.first), m.lastMoving ? Date.parse(m.lastMoving) : -Infinity)
-  return Math.max(0, Math.round((last - start) / 60_000))
+/** Lo que sabe una fuente sobre tu racha. Todo en ms epoch. */
+export interface SitSource {
+  /** Último descanso que ha visto, o null si no ha visto ninguno. */
+  brk: number | null
+  /** Desde cuándo observa. */
+  since: number
+  /** Hasta cuándo llegan sus datos. */
+  until: number
 }
 
 /**
@@ -267,12 +263,21 @@ export function standUpLookbackMin(
   return Math.max(settings.stand_up_every_min, sinceStart) + 2 * freshMin
 }
 
-// ---------- pasos de Garmin (garmin_steps_live) ----------
+/** ¿Vas conduciendo (o en vehículo) ahora? Entonces no se avisa: no puedes levantarte ni debes mirar el móvil. */
+export function isDriving(point: { t: string; motion: string | null; speed: number | null } | null | undefined, now: Date): boolean {
+  if (!point || now.getTime() - Date.parse(point.t) > DRIVING_FRESH_MIN * 60_000) return false
+  return (DRIVING_MOTIONS as readonly string[]).includes(point.motion ?? '') || Number(point.speed) >= VEHICLE_SPEED
+}
 
-/** Subida de pasos entre dos fotos que cuenta como "te has movido" (~1 min andando). */
+// ---------- reloj (garmin_steps_live) ----------
+
+/** Pasos en un tramo que cuentan como "te has movido" (~1 min andando). */
 export const GARMIN_MOVE_STEPS = 100
+/** Por debajo de esto el reloj desmiente que te levantaras; también es la mitad mínima de un paseo partido en dos tramos. */
+export const GARMIN_STILL_STEPS = 40
 /** El reloj llega a Garmin al sincronizar con el móvil: datos más viejos que esto no sirven. */
 export const GARMIN_FRESH_MIN = 45
+const BUCKET_MS = 15 * 60_000
 
 export interface StepSnap {
   /** ISO de la foto. */
@@ -280,75 +285,58 @@ export interface StepSnap {
   steps: number
   /** ISO de la última muestra de pulso (hasta dónde llegan los datos), o null. */
   data_until: string | null
+  /** Pasos intradía del día: [epoch s del inicio del tramo de 15 min, pasos]. */
+  buckets?: [number, number][] | null
+}
+
+export interface WatchData {
+  /** Tramos en ms epoch con sus pasos. */
+  buckets: { s: number; e: number; n: number }[]
+  from: number
+  until: number
 }
 
 /**
- * Minutos quieto según Garmin, o null si no hay datos frescos. `snaps` en orden cronológico.
- * La racha empieza en la última foto cuyos pasos subieron GARMIN_MOVE_STEPS o más (o bajaron: día nuevo),
- * o en la primera foto si no hubo ninguna subida. Termina donde llegan los datos del reloj.
+ * Pasos por tramos según Garmin, o null si no hay datos frescos. `snaps` en orden cronológico. Usa los tramos
+ * intradía de la última foto; sin ellos, la diferencia de pasos entre fotos (menos preciso).
  */
-export function garminSittingMinutes(
-  snaps: readonly StepSnap[],
-  now: Date,
-  freshMin = GARMIN_FRESH_MIN,
-  /** Último movimiento visto en el pulso (ms), más preciso que las fotos de pasos. */
-  hrMoveMs: number | null = null,
-): number | null {
+export function watchData(snaps: readonly StepSnap[], now: Date, fromMs: number): WatchData | null {
   const last = snaps[snaps.length - 1]
   if (!last?.data_until) return null
   const until = Math.min(Date.parse(last.data_until), now.getTime())
-  if (!Number.isFinite(until) || now.getTime() - until > freshMin * 60_000) return null
+  if (!Number.isFinite(until) || now.getTime() - until > GARMIN_FRESH_MIN * 60_000) return null
+  if (last.buckets?.length) {
+    const buckets = last.buckets
+      .map(([t, n]) => ({ s: t * 1000, e: t * 1000 + BUCKET_MS, n }))
+      .filter((b) => b.e > fromMs && b.s < until)
+    if (buckets.length) return { buckets, from: Math.max(fromMs, buckets[0].s), until }
+  }
   const at = (s: StepSnap) => Date.parse(s.data_until ?? s.t)
-  let start = at(snaps[0])
-  for (let i = 1; i < snaps.length; i++) {
-    const delta = snaps[i].steps - snaps[i - 1].steps
-    if (delta >= GARMIN_MOVE_STEPS || delta < 0) start = at(snaps[i])
+  const buckets = snaps.slice(1).map((cur, i) => {
+    const delta = cur.steps - snaps[i].steps
+    // Si bajan es un día nuevo: cuenta como movimiento.
+    return { s: at(snaps[i]), e: at(cur), n: delta < 0 ? GARMIN_MOVE_STEPS : delta }
+  })
+  return { buckets, from: at(snaps[0]), until }
+}
+
+/** El reloj como fuente: el último tramo con pasos es el último descanso. */
+export function watchSource(w: WatchData | null): SitSource | null {
+  if (!w) return null
+  let brk: number | null = null
+  let prev = 0
+  for (const b of w.buckets) {
+    const split = prev >= GARMIN_STILL_STEPS && b.n >= GARMIN_STILL_STEPS && prev + b.n >= GARMIN_MOVE_STEPS
+    if (b.n >= GARMIN_MOVE_STEPS || split) brk = Math.min(b.e, w.until)
+    prev = b.n
   }
-  if (hrMoveMs !== null && hrMoveMs > start) start = hrMoveMs
-  return Math.max(0, Math.round((until - start) / 60_000))
+  return { brk, since: w.from, until: w.until }
 }
 
-// ---------- pulso continuo (garmin_hr) ----------
-
-/** Pulso por encima del reposo que indica que te has levantado y movido. */
-export const HR_MOVE_DELTA = 20
-/** Muestras seguidas (Garmin da una cada ~2 min) por encima del umbral: una sola puede ser ruido. */
-export const HR_MOVE_SAMPLES = 2
-/** Hueco máximo entre muestras para considerarlas seguidas. */
-const HR_MAX_GAP_S = 5 * 60
-
-export interface HrDay {
-  /** Segundos epoch */
-  t: number[]
-  bpm: number[]
-}
-
-/** Pulso de referencia: el de reposo de Garmin, o el percentil 20 del día si no lo hay. */
-export function hrBaseline(hr: HrDay | null | undefined, rhr: number | null | undefined): number | null {
-  if (typeof rhr === 'number' && rhr > 25 && rhr < 120) return rhr
-  if (!hr?.bpm.length) return null
-  const sorted = [...hr.bpm].sort((a, b) => a - b)
-  return sorted[Math.floor(sorted.length * 0.2)]
-}
-
-/**
- * Último momento (ms) desde `fromMs` en que el pulso estuvo HR_MOVE_DELTA por encima del reposo durante
- * HR_MOVE_SAMPLES muestras seguidas, o null. El café o el estrés también lo suben: por eso solo afina la
- * hora del movimiento junto a pasos y GPS, nunca alarga una racha.
- */
-export function hrLastMovingMs(hr: HrDay | null | undefined, rhr: number | null | undefined, fromMs: number): number | null {
-  const base = hrBaseline(hr, rhr)
-  if (!hr || base === null) return null
-  const fromS = fromMs / 1000
-  let run = 0
-  let last: number | null = null
-  for (let i = 0; i < hr.t.length; i++) {
-    if (hr.t[i] < fromS) continue
-    const contiguous = i > 0 && hr.t[i] - hr.t[i - 1] <= HR_MAX_GAP_S
-    run = hr.bpm[i] >= base + HR_MOVE_DELTA ? (contiguous ? run + 1 : 1) : 0
-    if (run >= HR_MOVE_SAMPLES) last = hr.t[i] * 1000
-  }
-  return last
+/** ¿El reloj tiene datos de todo el rato [a, b] y no vio que te movieras? */
+function watchDenies(w: WatchData | null, a: number, b: number): boolean {
+  if (!w || w.from > a || w.until < b) return false
+  return w.buckets.reduce((n, x) => (x.e > a && x.s < b ? n + x.n : n), 0) < GARMIN_STILL_STEPS
 }
 
 // ---------- ordenador (pc_sessions del agente de Windows) ----------
@@ -369,11 +357,10 @@ export interface PcSpan {
 }
 
 /**
- * Minutos seguidos delante del ordenador (usándolo o viendo algo), o null si el agente no tiene datos de ahora.
- * Con el equipo encendido pero sin uso desde hace PC_BREAK_MIN o más, 0: no estás en la mesa. Es la fuente que de
- * verdad sabe si sigues sentado: el GPS ve «quieto» aunque el móvil se quede en la mesa mientras te vas.
+ * El ordenador como fuente, o null si el agente no tiene datos de ahora. Un hueco sin usarlo de PC_BREAK_MIN o más
+ * es un descanso, salvo que el reloj tenga datos de ese rato y no viera pasos (leyendo, con el móvil, reunido).
  */
-export function pcSittingMinutes(spans: readonly PcSpan[], now: Date): number | null {
+export function pcSource(spans: readonly PcSpan[], now: Date, watch: WatchData | null = null): SitSource | null {
   const n = now.getTime()
   const lastSeen = spans.reduce((m, s) => Math.max(m, Math.min(s.end, n)), -Infinity)
   if (!Number.isFinite(lastSeen) || n - lastSeen > PC_FRESH_MIN * 60_000) return null
@@ -381,22 +368,55 @@ export function pcSittingMinutes(spans: readonly PcSpan[], now: Date): number | 
     .filter((s) => s.kind !== 'on' && s.start < n)
     .map((s) => ({ start: s.start, end: Math.min(s.end, n) }))
     .sort((a, b) => a.start - b.start)
-  const lastUse = use.length ? Math.max(...use.map((s) => s.end)) : -Infinity
-  // Datos al día pero sin uso reciente: el hueco ya es un descanso.
-  if (lastSeen - lastUse >= PC_BREAK_MIN * 60_000) return 0
-  // Hacia atrás desde el último uso, juntando tramos separados por menos de un descanso.
-  let start = lastUse
-  for (let i = use.length - 1; i >= 0; i--) {
-    if (use[i].end >= start - PC_BREAK_MIN * 60_000) start = Math.min(start, use[i].start)
-    else break
+  const since = use.length ? use[0].start : Math.min(...spans.map((s) => s.start))
+  let brk: number | null = null
+  let end = use.length ? use[0].end : since
+  const rest = (a: number, b: number) => b - a >= PC_BREAK_MIN * 60_000 && !watchDenies(watch, a, b)
+  for (const s of use.slice(1)) {
+    if (rest(end, s.start)) brk = s.start
+    end = Math.max(end, s.end)
   }
-  return Math.max(0, Math.round((lastUse - start) / 60_000))
+  if (rest(end, lastSeen)) brk = lastSeen
+  return { brk, since, until: lastSeen }
+}
+
+// ---------- racha ----------
+
+/**
+ * Minutos seguidos sentado, o null si no se sabe. La racha empieza en el descanso más reciente que viera
+ * cualquier fuente y llega hasta el dato más fresco: una fuente atrasada ya no acorta la cuenta.
+ * `cuts` (movimiento GPS, fin de un entreno, hora de despertar) solo cortan: sin ordenador ni reloj no se
+ * afirma que sigas sentado (con el móvil en la mesa el GPS ve «quieto» aunque te vayas).
+ */
+export function combineSitting(
+  sources: readonly (SitSource | null)[],
+  cuts: readonly (number | null)[],
+  now: Date,
+  everyMin: number,
+): number | null {
+  const known = sources.filter((s): s is SitSource => s !== null)
+  const cut = Math.max(...cuts.filter((c): c is number => c !== null), -Infinity)
+  // Sin ordenador ni reloj: si hubo un corte hace poco, no toca avisar; si no, no sabemos.
+  if (!known.length) return now.getTime() - cut < everyMin * 60_000 ? 0 : null
+  const until = Math.max(...known.map((s) => s.until))
+  const since = Math.min(...known.map((s) => s.since))
+  const start = Math.max(since, cut, ...known.map((s) => s.brk ?? since))
+  return Math.max(0, Math.round((until - start) / 60_000))
 }
 
 // ---------- entrenos ----------
 
 /** Tras un entreno no hace falta recordarte que te levantes. */
 export const WORKOUT_QUIET_MIN = 60
+
+/** Fin (ms) del último entreno ya empezado, o null. En curso = ahora. Un entreno de fuerza da pocos pasos. */
+export function workoutEnd(workouts: readonly { started_at: string; duration_min: number | string | null }[], now: Date): number | null {
+  const ends = workouts
+    .map((w) => ({ start: Date.parse(w.started_at), min: Number(w.duration_min) || 0 }))
+    .filter((w) => w.start <= now.getTime())
+    .map((w) => Math.min(w.start + w.min * 60_000, now.getTime()))
+  return ends.length ? Math.max(...ends) : null
+}
 
 /** ¿Hay un entreno en curso o terminado hace menos de `quietMin`? */
 export function workoutRecent(
@@ -411,12 +431,6 @@ export function workoutRecent(
     const end = start + (Number(w.duration_min) || 0) * 60_000
     return end >= n - quietMin * 60_000
   })
-}
-
-/** Une las dos fuentes: cualquier movimiento corta la racha (la menor); sin datos frescos en ninguna, null. */
-export function combineSitting(...sources: (number | null)[]): number | null {
-  const known = sources.filter((v): v is number => v !== null)
-  return known.length ? Math.min(...known) : null
 }
 
 /**
@@ -593,7 +607,8 @@ export function buildNudgePayload(n: DueNudge, ctx: NudgeContext): NudgePayload 
     case 'stand_up':
       return {
         title: 'SISTEMA // Levántate',
-        body: `Llevas ${formatDelay(n.delayMin > 0 ? n.delayMin : ctx.settings.stand_up_every_min)} sentado. 2 min de pie: estira, camina, bebe agua.`,
+        // Sin racha medida (modo fijo o sin datos) no se afirma cuánto llevas.
+        body: `${n.delayMin > 0 ? `Llevas ${formatDelay(n.delayMin)} sentado` : 'Toca levantarse'}. 2 min de pie: estira, camina, bebe agua.`,
         url,
         tag: 'nudge-stand', // reemplaza el anterior en vez de acumularse
       }

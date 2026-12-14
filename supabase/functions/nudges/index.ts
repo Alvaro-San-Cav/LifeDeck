@@ -10,24 +10,28 @@ import {
   type SummaryHabit,
   type SummaryLog,
   GARMIN_FRESH_MIN,
+  STAND_UP_MIN_EVERY,
   MOTION_FRESH_MIN,
   MOVING_MAX_ACC,
   MOVING_MOTIONS,
   MOVING_SPEED,
-  type HrDay,
   type StepSnap,
   type PushResult,
-  hrLastMovingMs,
   localDateTime,
   workoutRecent,
+  workoutEnd,
+  isDriving,
+  DRIVING_MOTIONS,
+  WALK_MAX_SPEED,
+  parseTimeToMinutes,
   autoStandUp,
   combineSitting,
-  garminSittingMinutes,
-  pcSittingMinutes,
+  watchData,
+  watchSource,
+  pcSource,
   type PcSpan,
   buildNudgePayload,
   dueNudges,
-  sittingMinutes,
   standUpLookbackMin,
   shouldReleaseClaim,
   nudgeKey,
@@ -405,30 +409,30 @@ async function notifyAdvice(
   return { sent, failed }
 }
 
-/** Racha sentado (ordenador, GPS y Garmin: cualquier movimiento la corta) y último aviso de levantarse. */
+/** Racha sentado (ordenador y Garmin; el GPS solo la corta) y último aviso de levantarse. */
 async function standUpContext(
   db: Db,
   userId: string,
   settings: NudgeSettings,
   tz: string,
   now: Date,
-): Promise<{ sittingMin: number | null; lastSentAt: Date | null }> {
+): Promise<{ sittingMin: number | null; lastSentAt: Date | null; driving: boolean }> {
   let local: { date: string; minutes: number }
   try {
     local = localDateTime(tz || 'Europe/Madrid', now)
   } catch {
     local = localDateTime('Europe/Madrid', now)
   }
-  const today = local.date
   // Ventana: desde el inicio del horario de hoy (como mínimo el intervalo) + margen de datos atrasados,
   // para que la racha mostrada sea la real y no se quede en el tope de la ventana.
   const since = new Date(now.getTime() - standUpLookbackMin(settings, local.minutes, MOTION_FRESH_MIN) * 60_000).toISOString()
-  const pts = () => db.from('location_points').select('t').eq('user_id', userId).gte('t', since)
-  const moving = `motion.in.(${MOVING_MOTIONS.join(',')}),and(speed.gt.${MOVING_SPEED},acc.lte.${MOVING_MAX_ACC})`
+  const pts = () => db.from('location_points').select('t, motion, speed').eq('user_id', userId).gte('t', since)
+  // Andar, correr o bici; o velocidad de paseo con buena precisión, salvo que iOS diga que vas en coche.
+  const moving =
+    `motion.in.(${MOVING_MOTIONS.join(',')}),and(speed.gt.${MOVING_SPEED},speed.lt.${WALK_MAX_SPEED},acc.lte.${MOVING_MAX_ACC},` +
+    `or(motion.is.null,motion.not.in.(${DRIVING_MOTIONS.join(',')})))`
   const garminSince = new Date(now.getTime() - standUpLookbackMin(settings, local.minutes, GARMIN_FRESH_MIN) * 60_000).toISOString()
-  const [firstRes, lastRes, movingRes, sentRes, stepsRes, hrRes, dailyRes, pcRes] = await Promise.all([
-    pts().order('t', { ascending: true }).limit(1),
-    pts().order('t', { ascending: false }).limit(1),
+  const [movingRes, sentRes, stepsRes, pcRes, lastRes, wokeRes, workoutRes] = await Promise.all([
     pts().or(moving).order('t', { ascending: false }).limit(1),
     db
       .from('nudge_sends')
@@ -439,12 +443,10 @@ async function standUpContext(
       .limit(1),
     db
       .from('garmin_steps_live')
-      .select('t, steps, data_until')
+      .select('t, steps, data_until, buckets')
       .eq('user_id', userId)
       .gte('t', garminSince)
       .order('t', { ascending: true }),
-    db.from('garmin_hr').select('t, bpm').eq('user_id', userId).eq('date', today).maybeSingle(),
-    db.from('garmin_daily').select('rhr, rhr_7d').eq('user_id', userId).eq('date', today).maybeSingle(),
     db
       .from('pc_sessions')
       .select('kind, started_at, ended_at')
@@ -452,11 +454,17 @@ async function standUpContext(
       .gte('ended_at', since)
       .order('started_at', { ascending: true })
       .limit(500),
+    pts().order('t', { ascending: false }).limit(1),
+    db.from('sleep_logs').select('wake_at').eq('user_id', userId).eq('date', local.date).maybeSingle(),
+    db
+      .from('workouts')
+      .select('started_at, duration_min')
+      .eq('user_id', userId)
+      .gte('started_at', new Date(Date.parse(since) - 6 * 3_600_000).toISOString()),
   ])
-  for (const r of [firstRes, lastRes, movingRes, sentRes]) if (r.error) throw r.error
-  // Sin la tabla (migración sin aplicar) o con error: se sigue solo con Overland.
+  for (const r of [movingRes, sentRes]) if (r.error) throw r.error
+  // Sin la tabla (migración sin aplicar) o con error: se sigue solo con el ordenador.
   if (stepsRes.error) console.error('garmin steps', stepsRes.error.message)
-  if (hrRes.error) console.error('garmin hr', hrRes.error.message)
   if (pcRes.error) console.error('pc sessions', pcRes.error.message)
   const pcSpans: PcSpan[] = pcRes.error
     ? []
@@ -465,21 +473,21 @@ async function standUpContext(
         start: Date.parse(r.started_at),
         end: Date.parse(r.ended_at),
       }))
-  const pcMin = pcSittingMinutes(pcSpans, now)
-  const daily = (dailyRes.error ? null : dailyRes.data) as { rhr: number | null; rhr_7d: number | null } | null
-  const hrMove = hrLastMovingMs(
-    hrRes.error ? null : (hrRes.data as HrDay | null),
-    daily?.rhr ?? daily?.rhr_7d ?? null,
-    Date.parse(garminSince),
+  const watch = stepsRes.error ? null : watchData((stepsRes.data ?? []) as StepSnap[], now, Date.parse(garminSince))
+  const moved = (movingRes.data?.[0] as { t?: string } | undefined)?.t
+  // La racha no empieza antes de despertarte; sin registro de hoy, no antes del inicio del horario.
+  const woke = (wokeRes.data as { wake_at: string | null } | null)?.wake_at
+  const dayStart = woke ? Date.parse(woke) : now.getTime() - (local.minutes - parseTimeToMinutes(settings.stand_up_start)) * 60_000
+  const trained = workoutEnd((workoutRes.data ?? []) as { started_at: string; duration_min: number | null }[], now)
+  const sittingMin = combineSitting(
+    [pcSource(pcSpans, now, watch), watchSource(watch)],
+    [moved ? Date.parse(moved) : null, trained, dayStart],
+    now,
+    Math.max(STAND_UP_MIN_EVERY, settings.stand_up_every_min),
   )
-  const garminMin = stepsRes.error
-    ? null
-    : garminSittingMinutes((stepsRes.data ?? []) as StepSnap[], now, GARMIN_FRESH_MIN, hrMove)
-  const t = (r: { data: unknown[] | null }) => ((r.data?.[0] as { t?: string } | undefined)?.t ?? null)
-  const overlandMin = sittingMinutes({ first: t(firstRes), last: t(lastRes), lastMoving: t(movingRes) }, now)
-  const sittingMin = combineSitting(overlandMin, garminMin, pcMin)
   const sent = (sentRes.data?.[0] as { sent_at?: string } | undefined)?.sent_at
-  return { sittingMin, lastSentAt: sent ? new Date(sent) : null }
+  const driving = isDriving(lastRes.data?.[0] as { t: string; motion: string | null; speed: number | null } | undefined, now)
+  return { sittingMin, lastSentAt: sent ? new Date(sent) : null, driving }
 }
 
 Deno.serve(async (req) => {
@@ -564,8 +572,9 @@ Deno.serve(async (req) => {
     const autoUsers = userIds.filter((u) => settingsOf(u).stand_up_alert && settingsOf(u).stand_up_mode === 'auto')
     for (const u of autoUsers) {
       try {
-        const { sittingMin, lastSentAt } = await standUpContext(db, u, settingsOf(u), tzByUser.get(u) ?? '', now)
-        due.push(...autoStandUp(u, settingsOf(u), tzByUser.get(u) ?? '', now, sittingMin, lastSentAt))
+        const { sittingMin, lastSentAt, driving } = await standUpContext(db, u, settingsOf(u), tzByUser.get(u) ?? '', now)
+        // Al volante no se avisa; no se reclama, así que sale en cuanto pares.
+        if (!driving) due.push(...autoStandUp(u, settingsOf(u), tzByUser.get(u) ?? '', now, sittingMin, lastSentAt))
       } catch (err) {
         console.error('stand-up auto error', (err as Error).message)
       }

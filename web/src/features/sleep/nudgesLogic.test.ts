@@ -8,20 +8,22 @@ import {
   pendingHabitNames,
   sendKind,
   autoStandUp,
-  sittingMinutes,
   standUpLookbackMin,
   shouldReleaseClaim,
   combineSitting,
-  garminSittingMinutes,
-  hrBaseline,
-  hrLastMovingMs,
+  watchData,
+  watchSource,
+  workoutEnd,
+  isDriving,
+  MOVING_MOTIONS,
+  type StepSnap,
   workoutRecent,
   standUpSlots,
   toNudgeSettings,
   type DueNudge,
   type NudgeSettings,
   type SummaryHabit,
-  pcSittingMinutes,
+  pcSource,
   type PcSpan,
 } from '../../../../supabase/functions/nudges/logic.ts'
 
@@ -222,11 +224,11 @@ describe('dueNudges: levantarse de la mesa', () => {
     expect(stand(madrid('2026-11-15', '10:10'))).toEqual([])
     expect(stand(madrid('2026-11-15', '10:10'), { ...on, stand_up_days: [6] })).toHaveLength(1)
   })
-  it('texto con el intervalo y tag fijo', () => {
+  it('sin racha medida no afirma cuánto llevas; tag fijo', () => {
     const n: DueNudge = { user_id: 'u1', kind: 'stand_up', date: '2026-11-16', delayMin: 0, slot: '10:00' }
     const p = buildNudgePayload(n, { settings: { ...on, stand_up_every_min: 90 } })
     expect(p).toMatchObject({ title: 'SISTEMA // Levántate', tag: 'nudge-stand' })
-    expect(p?.body).toContain('1 h 30 min')
+    expect(p?.body).toContain('Toca levantarse')
   })
   it('sendKind no cambia los demás avisos', () => {
     expect(sendKind({ kind: 'late_wake' })).toBe('late_wake')
@@ -241,18 +243,7 @@ describe('dueNudges: levantarse de la mesa', () => {
 describe('levantarse en modo automático', () => {
   const auto: NudgeSettings = { ...S, stand_up_alert: true, stand_up_mode: 'auto' }
   const now = madrid('2026-11-16', '11:07') // lunes
-  const iso = (hhmm: string) => madrid('2026-11-16', hhmm).toISOString()
 
-  it('sittingMinutes: racha desde el último movimiento hasta el último punto', () => {
-    expect(sittingMinutes({ first: iso('09:00'), last: iso('11:05'), lastMoving: iso('10:00') }, now)).toBe(65)
-  })
-  it('sittingMinutes: sin movimiento cuenta desde el primer punto', () => {
-    expect(sittingMinutes({ first: iso('10:30'), last: iso('11:05'), lastMoving: null }, now)).toBe(35)
-  })
-  it('sittingMinutes: datos viejos o vacíos = null', () => {
-    expect(sittingMinutes({ first: iso('09:00'), last: iso('10:20'), lastMoving: null }, now)).toBeNull()
-    expect(sittingMinutes({ first: null, last: null, lastMoving: null }, now)).toBeNull()
-  })
   it('el modo auto no usa los huecos fijos en dueNudges', () => {
     expect(dueNudges('u1', auto, TZ, madrid('2026-11-16', '10:10')).filter((n) => n.kind === 'stand_up')).toEqual([])
   })
@@ -322,61 +313,83 @@ describe('shouldReleaseClaim', () => {
 describe('pasos de Garmin', () => {
   const now = madrid('2026-11-16', '11:07')
   const iso = (hhmm: string) => madrid('2026-11-16', hhmm).toISOString()
+  const ms = (hhmm: string) => madrid('2026-11-16', hhmm).getTime()
   const snap = (hhmm: string, steps: number, until: string | null = hhmm) => ({ t: iso(hhmm), steps, data_until: until ? iso(until) : null })
+  const sitting = (snaps: StepSnap[], at = now) => combineSitting([watchSource(watchData(snaps, at, ms('09:00')))], [], at, 60)
 
   it('racha desde la última subida de pasos hasta donde llegan los datos', () => {
     const snaps = [snap('09:58', 1000), snap('10:13', 1500), snap('10:28', 1520), snap('10:43', 1530), snap('10:58', 1540, '10:55')]
-    expect(garminSittingMinutes(snaps, now)).toBe(42) // movimiento visto hasta 10:13 → quieto hasta 10:55
+    expect(sitting(snaps)).toBe(42) // movimiento visto hasta 10:13 → quieto hasta 10:55
   })
   it('sin subidas cuenta desde la primera foto', () => {
-    expect(garminSittingMinutes([snap('09:58', 1000), snap('10:58', 1040, '10:55')], now)).toBe(57)
+    expect(sitting([snap('09:58', 1000), snap('10:58', 1040, '10:55')])).toBe(57)
   })
   it('pasos que bajan (día nuevo) también cortan la racha', () => {
-    expect(garminSittingMinutes([snap('10:28', 9000), snap('10:43', 20), snap('10:58', 25, '10:55')], now)).toBe(12)
+    expect(sitting([snap('10:28', 9000), snap('10:43', 20), snap('10:58', 25, '10:55')])).toBe(12)
   })
   it('datos del reloj viejos o sin pulso = null', () => {
-    expect(garminSittingMinutes([snap('10:58', 1000, '10:00')], now)).toBeNull()
-    expect(garminSittingMinutes([snap('10:58', 1000, null)], now)).toBeNull()
-    expect(garminSittingMinutes([], now)).toBeNull()
+    expect(sitting([snap('10:58', 1000, '10:00')])).toBeNull()
+    expect(sitting([snap('10:58', 1000, null)])).toBeNull()
+    expect(sitting([])).toBeNull()
   })
-  it('combineSitting: cualquier movimiento manda; sin datos, null', () => {
-    expect(combineSitting(70, 20)).toBe(20)
-    expect(combineSitting(null, 65)).toBe(65)
-    expect(combineSitting(null, null)).toBeNull()
+  const buckets = (pairs: [string, number][]) => pairs.map(([h, n]): [number, number] => [ms(h) / 1000, n])
+  it('con pasos intradía el descanso cae en su tramo, no en la última sincronización', () => {
+    const s = { ...snap('10:58', 500, '10:55'), buckets: buckets([['08:00', 900], ['09:00', 0], ['09:45', 200], ['10:00', 0], ['10:45', 10]]) }
+    expect(sitting([s])).toBe(55) // tramo 09:45-10:00 → quieto hasta 10:55
+  })
+  it('un paseo partido entre dos tramos cuenta; el de antes de la ventana, no', () => {
+    const s = { ...snap('10:58', 500, '10:55'), buckets: buckets([['10:00', 60], ['10:15', 60], ['10:30', 0]]) }
+    expect(sitting([s])).toBe(25)
   })
 })
 
-describe('pulso y entrenos', () => {
+describe('combineSitting', () => {
+  const now = madrid('2026-11-16', '11:00')
   const ms = (hhmm: string) => madrid('2026-11-16', hhmm).getTime()
-  const sec = (hhmm: string) => ms(hhmm) / 1000
-  const hr = (pairs: [string, number][]) => ({ t: pairs.map(([h]) => sec(h)), bpm: pairs.map(([, b]) => b) })
+  const src = (since: string, until: string, brk: string | null = null) => ({ since: ms(since), until: ms(until), brk: brk ? ms(brk) : null })
 
-  it('hrBaseline: reposo de Garmin, o percentil 20 del día', () => {
-    expect(hrBaseline(null, 58)).toBe(58)
-    expect(hrBaseline(hr([['10:00', 60], ['10:02', 62], ['10:04', 90], ['10:06', 61], ['10:08', 100]]), null)).toBe(61)
-    expect(hrBaseline(null, null)).toBeNull()
+  it('una fuente atrasada no acorta la racha', () => {
+    expect(combineSitting([src('09:30', '11:00'), src('09:30', '10:20')], [], now, 60)).toBe(90)
   })
-  it('hrLastMovingMs: dos muestras seguidas sobre reposo + 20', () => {
-    const day = hr([['10:00', 60], ['10:02', 85], ['10:04', 88], ['10:06', 62], ['10:30', 61]])
-    expect(hrLastMovingMs(day, 60, ms('09:00'))).toBe(ms('10:04'))
+  it('manda el descanso más reciente de cualquiera, también del GPS', () => {
+    expect(combineSitting([src('09:00', '11:00', '10:00'), src('09:00', '10:30', '10:20')], [], now, 60)).toBe(40)
+    expect(combineSitting([src('09:00', '11:00', '10:00')], [ms('10:45')], now, 60)).toBe(15)
   })
-  it('hrLastMovingMs: un pico suelto no cuenta, ni muestras con hueco grande', () => {
-    expect(hrLastMovingMs(hr([['10:00', 60], ['10:02', 95], ['10:04', 61]]), 60, ms('09:00'))).toBeNull()
-    expect(hrLastMovingMs(hr([['10:00', 90], ['10:20', 90]]), 60, ms('09:00'))).toBeNull()
+  it('un movimiento GPS anterior a lo observado no alarga la racha', () => {
+    expect(combineSitting([src('10:00', '11:00')], [ms('08:00')], now, 60)).toBe(60)
   })
-  it('hrLastMovingMs: ignora lo anterior a la ventana', () => {
-    expect(hrLastMovingMs(hr([['09:00', 90], ['09:02', 90], ['10:00', 60]]), 60, ms('09:30'))).toBeNull()
+  it('solo GPS: nunca afirma que sigas sentado', () => {
+    expect(combineSitting([null, null], [ms('10:30')], now, 60)).toBe(0)
+    expect(combineSitting([null, null], [ms('09:00')], now, 60)).toBeNull()
+    expect(combineSitting([null, null], [], now, 60)).toBeNull()
   })
-  it('garminSittingMinutes: el pulso adelanta el inicio de la racha', () => {
-    const snaps = [
-      { t: new Date(ms('10:00')).toISOString(), steps: 1000, data_until: new Date(ms('09:58')).toISOString() },
-      { t: new Date(ms('10:58')).toISOString(), steps: 1040, data_until: new Date(ms('10:55')).toISOString() },
-    ]
-    const now = madrid('2026-11-16', '11:00')
-    expect(garminSittingMinutes(snaps, now)).toBe(57)
-    expect(garminSittingMinutes(snaps, now, 45, ms('10:30'))).toBe(25)
-    expect(garminSittingMinutes(snaps, now, 45, ms('09:00'))).toBe(57) // anterior a la racha: no cambia nada
+})
+
+describe('variables menos obvias', () => {
+  const now = madrid('2026-11-16', '11:00')
+  const ms = (hhmm: string) => madrid('2026-11-16', hhmm).getTime()
+  const iso = (hhmm: string) => madrid('2026-11-16', hhmm).toISOString()
+
+  it('despertar o acabar un entreno corta la racha', () => {
+    const watch = { since: ms('07:30'), until: ms('11:00'), brk: null }
+    expect(combineSitting([watch], [ms('09:30'), null], now, 60)).toBe(90)
+    expect(workoutEnd([{ started_at: iso('09:00'), duration_min: 60 }, { started_at: iso('12:00'), duration_min: 30 }], now)).toBe(ms('10:00'))
+    expect(workoutEnd([{ started_at: iso('10:30'), duration_min: 60 }], now)).toBe(ms('11:00'))
+    expect(workoutEnd([], now)).toBeNull()
   })
+  it('conducir: motion de coche o velocidad de vehículo, y solo con un punto reciente', () => {
+    expect(isDriving({ t: iso('10:55'), motion: 'driving', speed: 0 }, now)).toBe(true)
+    expect(isDriving({ t: iso('10:55'), motion: null, speed: 20 }, now)).toBe(true)
+    expect(isDriving({ t: iso('10:55'), motion: 'walking', speed: 1.4 }, now)).toBe(false)
+    expect(isDriving({ t: iso('10:30'), motion: 'driving', speed: 20 }, now)).toBe(false)
+    expect(isDriving(undefined, now)).toBe(false)
+    expect(MOVING_MOTIONS).not.toContain('driving')
+  })
+})
+
+describe('entrenos', () => {
+  const ms = (hhmm: string) => madrid('2026-11-16', hhmm).getTime()
+
   it('workoutRecent: en curso o terminado hace menos de 1 h', () => {
     const now = madrid('2026-11-16', '12:00')
     const w = (hhmm: string, dur: number | null) => ({ started_at: new Date(ms(hhmm)).toISOString(), duration_min: dur })
@@ -388,7 +401,7 @@ describe('pulso y entrenos', () => {
   })
 })
 
-describe('pcSittingMinutes (agente del ordenador)', () => {
+describe('pcSource (agente del ordenador)', () => {
   // Mañana real del 1 dic: uso 10:44-11:01, 11:07-11:33, vídeo 11:39-11:40, 11:41-12:04 y 12:33-12:37.
   const at = (hhmm: string) => new Date(`2026-12-01T${hhmm}:00`).getTime()
   const day = (until: string): PcSpan[] =>
@@ -405,25 +418,29 @@ describe('pcSittingMinutes (agente del ordenador)', () => {
       .map(([kind, a, b]) => ({ kind, start: at(a), end: Math.min(at(b), at(until)) }))
       .filter((s) => s.start < at(until))
   const now = (hhmm: string) => new Date(at(hhmm))
+  const mins = (spans: PcSpan[], n: Date) => combineSitting([pcSource(spans, n)], [], n, 60)
 
   it('cuenta desde el último descanso de 5 min o más', () => {
-    expect(pcSittingMinutes(day('11:30'), now('11:30'))).toBe(23)
+    expect(mins(day('11:30'), now('11:30'))).toBe(23)
     // 11:33 → 11:39 son 6 min sin tocarlo: la racha empieza en el vídeo de las 11:39.
-    expect(pcSittingMinutes(day('12:00'), now('12:00'))).toBe(21)
+    expect(mins(day('12:00'), now('12:00'))).toBe(21)
   })
 
   it('equipo encendido pero sin uso: estás fuera de la mesa', () => {
-    expect(pcSittingMinutes(day('12:20'), now('12:20'))).toBe(0)
-    expect(pcSittingMinutes(day('12:43'), now('12:46'))).toBe(0)
+    expect(mins(day('12:20'), now('12:20'))).toBe(0)
+    expect(mins(day('12:43'), now('12:46'))).toBe(0)
   })
 
   it('sin datos recientes del agente no opina', () => {
-    expect(pcSittingMinutes(day('12:43'), now('13:10'))).toBeNull()
-    expect(pcSittingMinutes([], now('12:00'))).toBeNull()
+    expect(mins(day('12:43'), now('13:10'))).toBeNull()
+    expect(mins([], now('12:00'))).toBeNull()
   })
 
-  it('con el GPS «quieto» todo el rato, el ordenador corta la racha', () => {
-    const overland = 40 // quieto desde las 11:35 según el móvil, que se quedó en la mesa
-    expect(combineSitting(overland, null, pcSittingMinutes(day('12:15'), now('12:15')))).toBe(0)
+  it('un hueco sin pasos en el reloj no es un descanso; sin datos del reloj o con pasos, sí', () => {
+    const watch = (n: number, until = '12:30') => ({ from: at('10:00'), until: at(until), buckets: [{ s: at('11:30'), e: at('11:45'), n: 200 }, { s: at('12:00'), e: at('12:30'), n }] })
+    const run = (w: ReturnType<typeof watch>) => combineSitting([pcSource(day('12:20'), now('12:20'), w)], [], now('12:20'), 60)
+    expect(run(watch(10))).toBe(41) // 12:04-12:20 quieto: la racha sigue desde las 11:39
+    expect(run(watch(200))).toBe(0)
+    expect(run(watch(10, '12:10'))).toBe(0) // el reloj aún no cubre todo el hueco
   })
 })
