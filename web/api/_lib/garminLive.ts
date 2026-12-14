@@ -8,7 +8,6 @@ import { GarminError, describeGarminError } from './garmin.ts'
 import { dropGarminToken, getGarminToken, type TokenCacheStore } from './garminTokenCache.ts'
 import { fetchDaily, type GarminDailyRow } from './garminDaily.ts'
 import { fetchHr, type GarminHrRow } from './garminHr.ts'
-import { fetchStepBuckets, type StepBucket } from './garminSteps.ts'
 
 export interface LiveUser {
   userId: string
@@ -24,8 +23,6 @@ export interface StepSnapshot {
   steps: number
   /** ISO de la última muestra de pulso del día (hasta dónde llegan los datos del reloj), o null. */
   data_until: string | null
-  /** Pasos intradía del día, si Garmin los da. */
-  buckets?: StepBucket[]
 }
 
 export interface GarminLiveStore extends Partial<TokenCacheStore> {
@@ -56,10 +53,10 @@ export function localDate(tz: string, now: number): string {
 }
 
 /** Foto de pasos a partir de las filas de hoy, o null si Garmin aún no tiene pasos del día. */
-export function stepSnapshot(daily: GarminDailyRow | undefined, hr: GarminHrRow | undefined, buckets: StepBucket[] = []): StepSnapshot | null {
+export function stepSnapshot(daily: GarminDailyRow | undefined, hr: GarminHrRow | undefined): StepSnapshot | null {
   if (!daily || daily.steps === null || daily.steps === undefined) return null
   const last = hr?.t.length ? hr.t[hr.t.length - 1] : null
-  return { steps: daily.steps, data_until: last ? new Date(last * 1000).toISOString() : null, ...(buckets.length ? { buckets } : {}) }
+  return { steps: daily.steps, data_until: last ? new Date(last * 1000).toISOString() : null }
 }
 
 /** POST /api/garmin?op=cron (Authorization: Bearer <garmin_cron_secret de Vault>). */
@@ -97,7 +94,7 @@ export async function handleGarminCron(
       const h = hr.rows.find((r) => r.date === today)
       if (d && store.upsertDaily) await store.upsertDaily(u.userId, [d])
       if (h && store.upsertHr) await store.upsertHr(u.userId, [h])
-      const snap = stepSnapshot(d, h, d ? await fetchStepBuckets(fetchFn, token, today) : [])
+      const snap = stepSnapshot(d, h)
       if (snap) await store.insertStepSnapshot(u.userId, snap)
       synced++
     } catch (e) {

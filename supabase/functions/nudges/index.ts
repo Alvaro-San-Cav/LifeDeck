@@ -443,7 +443,7 @@ async function standUpContext(
       .limit(1),
     db
       .from('garmin_steps_live')
-      .select('t, steps, data_until, buckets')
+      .select('t, steps, data_until')
       .eq('user_id', userId)
       .gte('t', garminSince)
       .order('t', { ascending: true }),
@@ -473,7 +473,7 @@ async function standUpContext(
         start: Date.parse(r.started_at),
         end: Date.parse(r.ended_at),
       }))
-  const watch = stepsRes.error ? null : watchData((stepsRes.data ?? []) as StepSnap[], now, Date.parse(garminSince))
+  const watch = stepsRes.error ? null : watchData((stepsRes.data ?? []) as StepSnap[], now)
   const moved = (movingRes.data?.[0] as { t?: string } | undefined)?.t
   // La racha no empieza antes de despertarte; sin registro de hoy, no antes del inicio del horario.
   const woke = (wokeRes.data as { wake_at: string | null } | null)?.wake_at

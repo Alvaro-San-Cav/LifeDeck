@@ -313,9 +313,8 @@ describe('shouldReleaseClaim', () => {
 describe('pasos de Garmin', () => {
   const now = madrid('2026-11-16', '11:07')
   const iso = (hhmm: string) => madrid('2026-11-16', hhmm).toISOString()
-  const ms = (hhmm: string) => madrid('2026-11-16', hhmm).getTime()
   const snap = (hhmm: string, steps: number, until: string | null = hhmm) => ({ t: iso(hhmm), steps, data_until: until ? iso(until) : null })
-  const sitting = (snaps: StepSnap[], at = now) => combineSitting([watchSource(watchData(snaps, at, ms('09:00')))], [], at, 60)
+  const sitting = (snaps: StepSnap[], at = now) => combineSitting([watchSource(watchData(snaps, at))], [], at, 60)
 
   it('racha desde la última subida de pasos hasta donde llegan los datos', () => {
     const snaps = [snap('09:58', 1000), snap('10:13', 1500), snap('10:28', 1520), snap('10:43', 1530), snap('10:58', 1540, '10:55')]
@@ -332,14 +331,8 @@ describe('pasos de Garmin', () => {
     expect(sitting([snap('10:58', 1000, null)])).toBeNull()
     expect(sitting([])).toBeNull()
   })
-  const buckets = (pairs: [string, number][]) => pairs.map(([h, n]): [number, number] => [ms(h) / 1000, n])
-  it('con pasos intradía el descanso cae en su tramo, no en la última sincronización', () => {
-    const s = { ...snap('10:58', 500, '10:55'), buckets: buckets([['08:00', 900], ['09:00', 0], ['09:45', 200], ['10:00', 0], ['10:45', 10]]) }
-    expect(sitting([s])).toBe(55) // tramo 09:45-10:00 → quieto hasta 10:55
-  })
-  it('un paseo partido entre dos tramos cuenta; el de antes de la ventana, no', () => {
-    const s = { ...snap('10:58', 500, '10:55'), buckets: buckets([['10:00', 60], ['10:15', 60], ['10:30', 0]]) }
-    expect(sitting([s])).toBe(25)
+  it('un paseo partido entre dos fotos cuenta', () => {
+    expect(sitting([snap('10:13', 0), snap('10:28', 60), snap('10:43', 120), snap('10:58', 120, '10:55')])).toBe(12)
   })
 })
 

@@ -277,7 +277,6 @@ export const GARMIN_MOVE_STEPS = 100
 export const GARMIN_STILL_STEPS = 40
 /** El reloj llega a Garmin al sincronizar con el móvil: datos más viejos que esto no sirven. */
 export const GARMIN_FRESH_MIN = 45
-const BUCKET_MS = 15 * 60_000
 
 export interface StepSnap {
   /** ISO de la foto. */
@@ -285,8 +284,6 @@ export interface StepSnap {
   steps: number
   /** ISO de la última muestra de pulso (hasta dónde llegan los datos), o null. */
   data_until: string | null
-  /** Pasos intradía del día: [epoch s del inicio del tramo de 15 min, pasos]. */
-  buckets?: [number, number][] | null
 }
 
 export interface WatchData {
@@ -296,21 +293,12 @@ export interface WatchData {
   until: number
 }
 
-/**
- * Pasos por tramos según Garmin, o null si no hay datos frescos. `snaps` en orden cronológico. Usa los tramos
- * intradía de la última foto; sin ellos, la diferencia de pasos entre fotos (menos preciso).
- */
-export function watchData(snaps: readonly StepSnap[], now: Date, fromMs: number): WatchData | null {
+/** Pasos por tramos (diferencia entre fotos) según Garmin, o null si no hay datos frescos. `snaps` en orden cronológico. */
+export function watchData(snaps: readonly StepSnap[], now: Date): WatchData | null {
   const last = snaps[snaps.length - 1]
   if (!last?.data_until) return null
   const until = Math.min(Date.parse(last.data_until), now.getTime())
   if (!Number.isFinite(until) || now.getTime() - until > GARMIN_FRESH_MIN * 60_000) return null
-  if (last.buckets?.length) {
-    const buckets = last.buckets
-      .map(([t, n]) => ({ s: t * 1000, e: t * 1000 + BUCKET_MS, n }))
-      .filter((b) => b.e > fromMs && b.s < until)
-    if (buckets.length) return { buckets, from: Math.max(fromMs, buckets[0].s), until }
-  }
   const at = (s: StepSnap) => Date.parse(s.data_until ?? s.t)
   const buckets = snaps.slice(1).map((cur, i) => {
     const delta = cur.steps - snaps[i].steps
