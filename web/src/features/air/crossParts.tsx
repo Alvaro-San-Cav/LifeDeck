@@ -15,6 +15,7 @@ import {
   Y_DEF,
   dayPoints,
   fit,
+  isClear,
   nightPoints,
   strength,
   strongest,
@@ -139,7 +140,7 @@ function Verdict({ fit: f, n, xLabel, perLabel, per, y, unitN }: { fit: ReturnTy
         {n < 5 ? `Hacen falta 5 ${unitN} con los dos datos (llevas ${n}).` : `Sin variación suficiente en ${xLabel.toLowerCase()} o ${yd.label.toLowerCase()} para medir nada.`}
       </p>
     )
-  const s = strength(f.r)
+  const s = isClear(f) ? strength(f.r) : 'none'
   const eff = f.slope * per
   const good = eff * yd.better > 0
   return (
@@ -148,6 +149,7 @@ function Verdict({ fit: f, n, xLabel, perLabel, per, y, unitN }: { fit: ReturnTy
       <span className="font-mono tabular text-subtle">
         (r {signed(f.r, 2)}, {f.n} {unitN})
       </span>
+      {s === 'none' && Math.abs(f.r) >= 0.2 && <span className="text-muted">: con tan pocos puntos puede ser casualidad</span>}
       {s !== 'none' && (
         <>
           : cada <span className="font-mono tabular">{perLabel}</span>, {yd.label.toLowerCase()}{' '}
@@ -192,7 +194,7 @@ function Scatter({ pts, fit: f, x, y }: { pts: readonly XYPoint[]; fit: ReturnTy
   const xt = [x0 + (x1 - x0) * 0.08, (x0 + x1) / 2, x1 - (x1 - x0) * 0.08]
   const yt = [y0 + (y1 - y0) * 0.08, (y0 + y1) / 2, y1 - (y1 - y0) * 0.08]
   const p = sel !== null ? pts[sel] : null
-  const lineColor = f && strength(f.r) !== 'none' ? (f.slope * yd.better > 0 ? 'var(--color-success)' : 'var(--color-warning)') : 'var(--color-subtle)'
+  const lineColor = f && isClear(f) ? (f.slope * yd.better > 0 ? 'var(--color-success)' : 'var(--color-warning)') : 'var(--color-subtle)'
   return (
     <figure className="m-0 flex flex-col gap-1">
       <svg viewBox={`0 0 ${W} ${HH}`} className="block h-auto w-full touch-none" role="img" aria-label={`${AIR_X.find((a) => a.key === x)!.label} frente a ${yd.label}`} onPointerLeave={() => setSel(null)}>

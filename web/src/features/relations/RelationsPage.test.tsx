@@ -34,8 +34,8 @@ describe('página Relaciones', () => {
     expect(screen.getByLabelText('Objetivo')).toHaveValue('sleep_score')
     expect(screen.getByText('DÍA ANTERIOR')).toBeInTheDocument()
     expect(screen.getByText(/El día después de más cafeína/)).toBeInTheDocument()
-    // Hoy queda fuera (60 días, no 61) y los números concuerdan: «1 factor», «se repite».
-    expect(screen.getByText(/se repite en las dos mitades/)).toHaveTextContent('60 días con dato de puntuación de sueño. Se ha mirado 1 factor: 1 se repite en las dos mitades del periodo.')
+    // Hoy queda fuera (60 días, no 61) y los números concuerdan: «1 factor», «aguanta».
+    expect(screen.getByText(/aguanta la prueba/)).toHaveTextContent('60 días con dato de puntuación de sueño. Se ha mirado 1 factor: 1 aguanta la prueba.')
     // El ánimo, con 5 días, no entra como objetivo y se avisa en la cobertura.
     expect(screen.queryByRole('option', { name: 'Ánimo' })).toBeNull()
     expect(screen.getByText('1 variable tiene menos de 14 días con dato y aún no entra en los cruces.')).toBeInTheDocument()
@@ -95,13 +95,13 @@ describe('textos', () => {
     expect(tone(bed, 20)).toBe('neutral')
   })
   it('frase «sin» frente a «con»', () => {
-    const r = { driver: 'caffeine', lag: 0 as const, n: 30, rho: -0.4, halves: [-0.3, -0.4] as [number, number], stable: true, split: 'zero' as const, low: { n: 20, mean: 82, upTo: 0 }, high: { n: 10, mean: 74, from: 60 }, diff: -8 }
+    const r = { driver: 'caffeine', lag: 0 as const, n: 30, rho: -0.4, halves: [-0.3, -0.4] as [number, number], stable: true, split: 'zero' as const, p: 0.01, low: { n: 20, mean: 82, upTo: 0 }, high: { n: 10, mean: 74, from: 60 }, diff: -8 }
     expect(sentence(r, caf, score)).toBe('Los días con cafeína (10 días), puntuación de sueño: 74; sin (20 días): 82.')
   })
   it('frase por tercios: respeta siglas y pinta la escala del ánimo como «/ 5»', () => {
     const co2: FactVar = { key: 'air_co2', label: 'CO2 de la habitación', unit: 'ppm', group: 'aire', better: 'down' }
     const hrv: FactVar = { key: 'hrv', label: 'VFC nocturna', unit: 'ms', group: 'salud', better: 'up' }
-    const r = { driver: 'air_co2', lag: 0 as const, n: 60, rho: -0.4, halves: [-0.3, -0.4] as [number, number], stable: true, split: 'thirds' as const, low: { n: 20, mean: 52, upTo: 700 }, high: { n: 20, mean: 48, from: 900 }, diff: -4 }
+    const r = { driver: 'air_co2', lag: 0 as const, n: 60, rho: -0.4, halves: [-0.3, -0.4] as [number, number], stable: true, split: 'thirds' as const, p: 0.01, low: { n: 20, mean: 52, upTo: 700 }, high: { n: 20, mean: 48, from: 900 }, diff: -4 }
     expect(sentence(r, co2, hrv)).toBe('Los días con más CO2 de la habitación (900 ppm o más), VFC nocturna: 48 ms; con menos (hasta 700 ppm): 52 ms.')
     const m = { ...r, driver: 'mood', low: { n: 20, mean: 6800, upTo: 3 }, high: { n: 25, mean: 9234, from: 4 }, diff: 2434 }
     expect(sentence(m, VARS[3], VARS[2])).toBe('Los días con más ánimo (4 / 5 o más), pasos: 9.234; con menos (hasta 3 / 5): 6.800.')

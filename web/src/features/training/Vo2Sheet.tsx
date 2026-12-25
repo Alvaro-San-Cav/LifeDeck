@@ -21,7 +21,6 @@ import {
   kgForTarget,
   level,
   maxHr,
-  metsGain,
   nextLevel,
   thresholds,
   vo2AtWeight,
@@ -185,7 +184,9 @@ export function Vo2Sheet({
             ) : lv === 'superior' ? (
               <p className="text-[14px] text-success">Estás en el 5 % más alto para tu edad y sexo.</p>
             ) : null}
-            {fAge !== null && age !== null && (
+            {fitnessAge === null && fAge !== null && fAge <= 20 ? (
+              <p className="text-[13px] text-success">Estás en la media de 20–29 años o por encima.</p>
+            ) : fAge !== null && age !== null && (
               <p className={cx('text-[13px]', fAge <= age ? 'text-success' : 'text-warning')}>
                 Edad física {fAge} años{fitnessAge === null ? ' (aprox.)' : ' (Garmin)'} frente a tus {age}.
               </p>
@@ -241,7 +242,7 @@ export function Vo2Sheet({
             )}
             {vdot && last && (
               <p className="text-[12px] text-subtle">
-                Tu VDOT por marcas es {fmt(vdot)}. {Math.abs(vdot - last.value) <= 3 ? 'Encaja con Garmin.' : vdot > last.value ? 'Rindes por encima de lo que estima Garmin (buena economía de carrera).' : 'Rindes por debajo de lo que estima Garmin: hay margen con entrenamiento específico de ritmo.'}
+                Tu VDOT por marcas es {fmt(vdot)}. {Math.abs(vdot - last.value) <= 3 ? 'Encaja con Garmin.' : vdot > last.value ? 'Tus marcas son mejores que lo que estima Garmin.' : 'Garmin te da más de lo que demuestran tus marcas: para prever tiempos, fíate del VDOT.'}
               </p>
             )}
           </Block>
@@ -250,8 +251,8 @@ export function Vo2Sheet({
         {vo2 && (
           <Block title="Salud">
             <p className="text-[13px] text-text">
-              Cada 3,5 puntos más (1 MET) se asocian a ~13 % menos mortalidad por cualquier causa
-              {next ? `; llegar a «${LEVEL_LABEL[next.level]}» supondría ~${metsGain(next.gap).riskPct} % menos` : ''}.
+              En estudios con mucha gente, cada 3,5 puntos más (1 MET) van con ~13 % menos mortalidad por cualquier causa. Es una media de grupos: no
+              dice lo que ganarías tú por subir.
             </p>
             <p className="text-[11px] text-subtle">Kodama 2009 (JAMA); el beneficio sigue hasta los niveles más altos (Mandsager 2018).</p>
           </Block>

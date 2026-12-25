@@ -57,7 +57,8 @@ export function SleepFactors() {
       <Card className="flex flex-col gap-3 p-4">
         {!factors.length ? (
           <p className="text-[13px] text-muted">
-            Aún no hay diferencias claras. Hacen falta al menos 4 noches con y 4 sin cada cosa (entreno, pasos, pantallas tarde…) y que cambie 10 min o más.
+            Nada de lo que se mira (entreno, pasos, estrés, pantallas, hora, temperatura) cambia tu sueño más de lo que cambia solo de una noche a otra. Si
+            hay algo, saldrá con más noches.
           </p>
         ) : (
           <ul className="flex flex-col gap-3">
@@ -83,7 +84,7 @@ export function SleepFactors() {
             })}
           </ul>
         )}
-        <span className="text-[11px] text-subtle">Comparado con tus propias noches: indica relación, no causa.</span>
+        <span className="text-[11px] text-subtle">Solo sale lo que difícilmente sería casualidad entre tus propias noches. Indica relación, no causa.</span>
       </Card>
     </section>
   )

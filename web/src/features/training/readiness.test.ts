@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { addDays } from '../../lib/dates'
 import type { GarminDaily } from './health'
-import { hrvBase, hrvFactor, loadFactor, readiness, readinessLevel, sleepFactor } from './readiness'
+import { hrvBase, hrvFactor, loadFactor, readiness, readinessLevel, rhrFactor, sleepFactor } from './readiness'
 
 const day = (date: string, p: Partial<GarminDaily> = {}): GarminDaily => ({
   date,
@@ -79,6 +79,21 @@ describe('listo para entrenar', () => {
     expect(hrvFactor([day(END, { hrv_status: 'LOW' })], END)).toMatchObject({ label: 'VFC nocturna', why: 'la VFC está fuera de su rango habitual' })
   })
 
+  it('si tu pulso baila mucho de un día a otro, 3 ppm más no son una señal', () => {
+    const wobbly = Array.from({ length: 30 }, (_, i) => day(addDays(END, i - 30), { rhr: 52 + [-5, 0, 5, 1, -1][i % 5] }))
+    const calm = Array.from({ length: 30 }, (_, i) => day(addDays(END, i - 30), { rhr: 52 }))
+    const at = (rows: GarminDaily[]) => rhrFactor([...rows, day(END, { rhr: 55 })], END)!.score
+    expect(at(wobbly)).toBeGreaterThan(at(calm))
+    expect(at(calm)).toBe(40)
+  })
+
+  it('dice qué señales faltan y no puntúa sin ninguna del cuerpo', () => {
+    const rows = history(20).map((r) => ({ ...r, hrv_night: null }))
+    const r = readiness(rows, END, { minutes: 480, garminScore: null, targetHours: 8 }, { acute: 300, ratio: 1 })
+    expect(r?.ok && r.missing).toEqual(['la VFC', 'la puntuación de sueño'])
+    expect(readiness(rows.map((x) => ({ ...x, rhr: null })), END, goodSleep, { acute: 300, ratio: 1 })).toBeNull()
+  })
+
   it('sin factores suficientes → null', () => {
     const rows = history(20).map((r) => ({ ...r, rhr: null, hrv_night: null }))
     expect(readiness(rows, END, null, null)).toBeNull()
@@ -87,7 +102,7 @@ describe('listo para entrenar', () => {
   it('base de HRV con mediana de 30 días', () => {
     expect(hrvBase(history(20), END)).toBe(60)
     expect(hrvBase(history(5), END)).toBeNull()
-    expect(hrvFactor(history(20, { hrv_night: 54 }), END)?.score).toBe(50)
+    expect(hrvFactor(history(20, { hrv_night: 54 }), END)?.score).toBe(45)
   })
 
   it('HRV sin base usa el estado de Garmin', () => {

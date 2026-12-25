@@ -26,11 +26,22 @@ Para un objetivo y cada variable de otra familia, el mismo día (lag 0) y el dí
 1. Pares de días con dato en los dos lados (mínimo 14).
 2. Se resta a cada valor la media de su tipo de día (fin de semana o entre semana).
 3. Correlación de Spearman.
-4. Se queda solo si |rho| ≥ 0,2 y se repite con el mismo signo en las dos mitades del periodo (|rho| ≥ 0,1 en cada una).
+4. Se queda solo si |rho| ≥ 0,2, se repite con el mismo signo en las dos mitades del periodo (|rho| ≥ 0,1 en cada una)
+   y supera el filtro contra el azar (abajo).
 5. Efecto en unidades del objetivo: tercio alto frente a tercio bajo del factor, o «con» frente a «sin» si el 40 % o
    más de los días están en el mínimo (p. ej. alcohol).
 
 Es correlación, no causa. «Mismo día» puede ir en los dos sentidos.
+
+### Filtro contra el azar (`web/src/lib/chance.ts`)
+
+Mirando cientos de parejas, unas cuantas coinciden siempre. Por eso cada resultado lleva `p` (lo fácil que sería verlo
+sin que pase nada) y se corrige por **todo lo que se ha mirado**, no solo por lo que sale (Benjamini-Hochberg): de lo que
+se enseña, como mucho 1 de cada 10 debería ser casualidad. Los datos que van a rachas (días parecidos seguidos) cuentan
+como menos días de los que son.
+
+Lo usan también «Qué cambia tu sueño», aire y sueño, los cruces de consumo y las noches con pantallas o música. Lo que no
+lo supera no se presenta como un efecto: se descarta o se marca «puede ser casualidad».
 
 ## Qué ha cambiado (`web/src/lib/changes.ts`)
 
@@ -39,6 +50,8 @@ Los últimos 7 días completos (hasta ayer) frente a los 28 anteriores, variable
 - Hace falta dato en 3 días recientes y 10 de la base.
 - `d` = diferencia de medias / desviación típica diaria de la base. 0,5 se nota, 1 es grande; por debajo no sale.
   Tampoco si el cambio es menor del 2 %.
+- Supera el filtro contra el azar, aquí más abierto (2 de cada 10, `CHANGES_FALSE`): con solo 7 días recientes, uno más
+  estricto no vería casi nada. Los cambios pequeños se escapan: que no salga nada no significa que nada haya cambiado.
 - **Señales**: combinaciones que significan algo juntas (pulso en reposo alto y VFC baja; menos sueño y peor
   recuperación; menos pasos y menos entreno; CO2 de la habitación por encima de la base).
 - **Coincide con**: factores que también han cambiado y que tienen una relación repetida con ese resultado en el

@@ -406,15 +406,20 @@ export function HabitsTab({ views, sum, from, today, night, targetBed }: TabProp
         </Panel>
       )}
       <Panel title="Netflix y sueño" className={panels % 2 ? WIDE : undefined}>
-        {night && night.diffMin !== null ? (
-          <p className={cx('text-[14px]', night.diffMin > 15 ? 'text-warning' : 'text-text')}>
+        {night && night.diffMin !== null && !night.bedClear && !night.sleepClear ? (
+          <p className="text-[14px] text-text">
+            {sum.timed ? `Con más de 20 min de Netflix desde las ${hhmm(parseHHMM(targetBed) - 30)}` : 'Los días que ves Netflix'} ({night.withN} noches) no te acuestas ni
+            duermes distinto de forma clara que el resto ({night.withoutN}).
+          </p>
+        ) : night && night.diffMin !== null ? (
+          <p className={cx('text-[14px]', night.bedClear && night.diffMin > 15 ? 'text-warning' : 'text-text')}>
             {sum.timed
               ? `Las noches con más de 20 min de Netflix desde las ${hhmm(parseHHMM(targetBed) - 30)} (${night.withN} noches) te acuestas`
               : `Los días que ves Netflix (${night.withN} noches) te acuestas`}
             {night.bedWithMin !== null ? ` de media a las ${hhmm(night.bedWithMin)}` : ''},{' '}
-            {night.diffMin === 0 ? 'a la misma hora' : night.diffMin > 0 ? `${fmtMinutes(night.diffMin)} más tarde` : `${fmtMinutes(-night.diffMin)} antes`} que el resto (
+            {!night.bedClear || night.diffMin === 0 ? 'más o menos a la misma hora' : night.diffMin > 0 ? `${fmtMinutes(night.diffMin)} más tarde` : `${fmtMinutes(-night.diffMin)} antes`} que el resto (
             {night.withoutN})
-            {night.sleepWithMin !== null && night.sleepWithoutMin !== null && night.sleepWithMin < night.sleepWithoutMin
+            {night.sleepClear && night.sleepWithMin !== null && night.sleepWithoutMin !== null && night.sleepWithMin < night.sleepWithoutMin
               ? ` y duermes ${fmtMinutes(night.sleepWithoutMin - night.sleepWithMin)} menos`
               : ''}
             .

@@ -101,8 +101,8 @@ export interface GarminServerConfig {
 
 const HEADERS = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }
 const DAY_MS = 86_400_000
-/** Margen hacia atrás en cada sync incremental. */
-export const OVERLAP_DAYS = 2
+/** Margen hacia atrás en cada sync incremental (también el sueño): el reloj puede tardar días en subir sus datos. */
+export const OVERLAP_DAYS = 7
 /** Presupuesto por llamada: se corta antes del límite de la función de Vercel y el cliente sigue con `cursor`. */
 export const TIME_BUDGET_MS = 40_000
 export const MAX_PAGES_PER_CALL = 20
@@ -126,7 +126,7 @@ export function garminConfigFromEnv(env: Record<string, string | undefined>): Ga
 const isoDate = (ms: number) => new Date(ms).toISOString().slice(0, 10)
 
 /**
- * Rango de fechas de la sync incremental: desde last_sync_at - 2 días hasta mañana (UTC, cubre husos).
+ * Rango de fechas de la sync incremental: desde last_sync_at - OVERLAP_DAYS hasta mañana (UTC, cubre husos).
  * Un last_sync_at ilegible o futuro (reloj desajustado) se trata como «hace una semana» / «ahora».
  */
 export function incrementalRange(lastSyncAt: string, now: number): { startDate: string; endDate: string } {
@@ -309,13 +309,16 @@ export async function handleGarminRequest(
       try {
         // Backfill de 60 días si nunca se completó o si el parser ha cambiado desde entonces.
         const needsBackfill = !acc.sleepBackfillDone || (acc.sleepBackfillVersion ?? 0) < SLEEP_PARSER_VERSION
-        const r = sleepRange(!needsBackfill, acc.lastSyncAt, started)
+        const r = sleepRange(!needsBackfill, acc.lastSyncAt, started, OVERLAP_DAYS)
+        // Hasta que el rango responda entero: last_sync_at avanza igual y las noches que falten no se volverían a pedir,
+        // así que la próxima sync trae otra vez los 60 días.
+        sleepPatch.sleepBackfillDone = false
         const { rows: nights, complete } = await fetchSleep(fetchFn, token, r.start, r.end, started)
         sleep = nights.length ? await store.upsertSleep(userId, nights) : 0
         // Solo cuenta como hecho si el rango respondió entero (el plan B por días solo cubre 7 días).
-        if (needsBackfill && complete) {
+        if (complete) {
           sleepPatch.sleepBackfillDone = true
-          sleepPatch.sleepBackfillVersion = SLEEP_PARSER_VERSION
+          if (needsBackfill) sleepPatch.sleepBackfillVersion = SLEEP_PARSER_VERSION
         }
       } catch (e) {
         if (e instanceof GarminError && e.message === 'garmin_key_invalid') throw e

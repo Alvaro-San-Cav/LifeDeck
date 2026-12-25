@@ -7,7 +7,8 @@
 // retrasa la hora de acostarse (Hale y Guan 2015): aquí solo se mide la asociación en tus datos.
 // Música al correr: la música motivante mejora el rendimiento percibido y algo el real (Terry 2020,
 // Psychological Bulletin, metaanálisis).
-import { asleepMin } from '../sleep/regularity.ts'
+import { clearDiff, type ClearDiff } from '../sleep/nightGroups.ts'
+import { asleepMin, efficiencyOf } from '../sleep/regularity.ts'
 import { circularDiff, circularMeanMinutes, minutesOfDay, parseHHMM } from '../sleep/compute.ts'
 import type { SleepLog } from '../sleep/types'
 import { runPace } from '../training/logic.ts'
@@ -135,7 +136,7 @@ export function inRange(plays: readonly Play[], fromDate: string, toDate: string
 
 // ---------- Noche y sueño ----------
 
-export interface NightLink {
+export interface NightLink extends ClearDiff {
   nights: number
   withN: number
   withoutN: number
@@ -178,11 +179,12 @@ export function nightLink(plays: readonly Play[], logs: readonly SleepLog[], tar
   const withoutB: number[] = []
   const withA: number[] = []
   const withoutA: number[] = []
+  const eff = efficiencyOf(logs)
   for (const l of logs) {
     if (l.date <= first || l.date > last || !l.bed_at) continue
     const late = lateMsFor(plays, l.date, targetBed) >= LATE_MIN_MS
     ;(late ? withB : withoutB).push(minutesOfDay(l.bed_at))
-    const a = asleepMin(l)
+    const a = asleepMin(l, eff)
     if (a !== null) (late ? withA : withoutA).push(a)
   }
   if (withB.length < MIN_GROUP || withoutB.length < MIN_GROUP) return null
@@ -198,6 +200,7 @@ export function nightLink(plays: readonly Play[], logs: readonly SleepLog[], tar
     diffMin: mb !== null && mo !== null ? Math.round(circularDiff(mb, mo)) : null,
     sleepWithMin: mean(withA),
     sleepWithoutMin: mean(withoutA),
+    ...clearDiff({ a: withB, b: withoutB }, { a: withA, b: withoutA }),
   }
 }
 

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { addDays, todayLocal } from '../../lib/dates'
 import type { SleepLog, SleepSettings } from './types'
 import { DEFAULT_SLEEP_SETTINGS } from './types'
@@ -150,7 +150,11 @@ describe('SleepCard', () => {
         quality: 4,
         note: null,
       },
-    })
+    }, { onSuccess: expect.any(Function) })
+    // No se cierra hasta que se guarda: si falla, lo escrito sigue ahí.
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    act(() => (updateLogMutate.mock.calls[0][1] as { onSuccess: () => void }).onSuccess())
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('cambiar solo la nota no envía las horas (no marca la noche de Garmin como manual)', () => {
@@ -162,7 +166,7 @@ describe('SleepCard', () => {
     expect(within(dialog).getByText('Datos del reloj (Garmin).').parentElement).toHaveTextContent('Garmin 82')
     fireEvent.change(within(dialog).getByLabelText('Nota (opcional)'), { target: { value: 'café tarde' } })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Guardar' }))
-    expect(updateLogMutate).toHaveBeenCalledWith({ date: today, patch: { quality: null, note: 'café tarde' } })
+    expect(updateLogMutate).toHaveBeenCalledWith({ date: today, patch: { quality: null, note: 'café tarde' } }, { onSuccess: expect.any(Function) })
   })
 
   it('noche de Garmin con solo una hora: la duración sale del reloj', () => {

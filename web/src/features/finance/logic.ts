@@ -449,8 +449,10 @@ export interface Pace {
   /** Gasto del mes contando los apuntes pendientes de importar. */
   spent: number
   perDay: number
-  /** Gasto previsto a final de mes al ritmo actual. */
-  projected: number
+  /** Gasto previsto a final de mes (ver `forecastSpend`); null los primeros días o sin meses con los que comparar. */
+  projected: number | null
+  /** Entre qué cifras acabaría el mes según lo que falla la misma cuenta en tus meses cerrados. */
+  range: { lo: number; hi: number } | null
   /** Efectivo estimado (descontando lo pendiente), o null si PersAcc no manda saldo. */
   available: number | null
   /** Lo que se puede gastar al día hasta la nómina sin quedarse en negativo. */
@@ -467,11 +469,65 @@ function plusOneMonth(date: ISODate): ISODate {
   return `${ny}-${String(nm).padStart(2, '0')}-${String(Math.min(d, last)).padStart(2, '0')}`
 }
 
+/** Un mes cerrado resumido: cuántos días duró y qué se gastó cada día (1 = día del cobro). */
+export interface PastMonth {
+  days: number
+  spend: { day: number; amount: number }[]
+}
+
+/** Meses cerrados anteriores que se usan para la previsión y mínimo para dar una. */
+export const FORECAST_MONTHS = 8
+export const FORECAST_MIN = 3
+/** Antes de esta fracción del mes (una semana) no se da cifra: falla más de un 50 %. */
+const FORECAST_FROM = 0.25
+
+/** Meses cerrados de antiguo a reciente, con sus movimientos y el cobro que los cierra (el del mes siguiente). */
+export function pastMonths(rows: readonly { month: string; data: Record<string, unknown> }[]): PastMonth[] {
+  const sorted = [...rows].sort((a, b) => (a.month < b.month ? -1 : 1)).map((r) => readSummary(r.data))
+  const out: PastMonth[] = []
+  sorted.forEach((s, i) => {
+    if (s.estado !== 'CERRADO' || !s.inicioNomina) return
+    const start = s.inicioNomina
+    const end = [sorted[i + 1]?.inicioNomina, s.proximaNomina, plusOneMonth(start)].find((d): d is ISODate => !!d && d > start)!
+    const days = daysBetween(start, end)
+    const spend = s.movimientos
+      .filter((m) => m.tipo === 'GASTO')
+      .map((m) => ({ day: Math.min(days, Math.max(1, daysBetween(start, m.fecha) + 1)), amount: m.importe }))
+    if (spend.length) out.push({ days, spend })
+  })
+  return out.slice(-FORECAST_MONTHS)
+}
+
+const spentBy = (m: PastMonth, day: number) => m.spend.reduce((a, x) => (x.day <= day ? a + x.amount : a), 0)
+const middle = (xs: readonly number[]) => {
+  const s = [...xs].sort((a, b) => a - b)
+  return s.length % 2 ? s[s.length >> 1] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2
+}
+
+/**
+ * Gasto a final de mes. El ritmo a secas falla mucho (un alquiler o un viaje el día 4 lo dispara), así que se mezcla
+ * con lo que sueles gastar desde este punto del mes hasta el final: al principio manda tu costumbre y al final, el ritmo.
+ * El margen es lo que habría fallado la misma cuenta en cada uno de tus meses cerrados.
+ */
+export function forecastSpend(spent: number, day: number, days: number, past: readonly PastMonth[]): { value: number; lo: number; hi: number } | null {
+  const at = Math.min(1, day / days)
+  if (past.length < FORECAST_MIN || at < FORECAST_FROM) return null
+  const rest = (m: PastMonth) => spentBy(m, m.days) - spentBy(m, Math.round(at * m.days))
+  const guess = (now: number, others: readonly PastMonth[]) => (1 - at) * (now + middle(others.map(rest))) + at * (now / at)
+  const value = guess(spent, past)
+  const misses = past.map((m, i) => {
+    const g = guess(spentBy(m, Math.round(at * m.days)), past.filter((_, j) => j !== i))
+    return g > 0 ? spentBy(m, m.days) / g : 1
+  })
+  return { value, lo: Math.max(spent, value * Math.min(1, ...misses)), hi: value * Math.max(1, ...misses) }
+}
+
 /**
  * Ritmo del mes fiscal: cuánto llevas gastado desde que cobraste, a qué ritmo, cómo acabarías y
- * cuánto puedes gastar al día hasta la próxima nómina. `pendingSpend` = gastos aún en la bandeja.
+ * cuánto puedes gastar al día hasta la próxima nómina. `pendingSpend` = gastos aún en la bandeja;
+ * `past` = tus meses cerrados, para la previsión.
  */
-export function monthPace(s: MonthSummary, fiscal: string, today: ISODate, pendingSpend = 0): Pace {
+export function monthPace(s: MonthSummary, fiscal: string, today: ISODate, pendingSpend = 0, past: readonly PastMonth[] = []): Pace {
   const monthStart = `${fiscal}-01`
   const start = s.inicioNomina && s.inicioNomina <= today ? s.inicioNomina : monthStart <= today ? monthStart : today
   const end = s.proximaNomina && s.proximaNomina > start ? s.proximaNomina : plusOneMonth(start)
@@ -481,6 +537,7 @@ export function monthPace(s: MonthSummary, fiscal: string, today: ISODate, pendi
   const daysLeft = Math.max(0, daysBetween(today, end))
   const spent = Math.round((s.gastos + pendingSpend) * 100) / 100
   const perDay = spent / daysElapsed
+  const forecast = daysLeft > 0 ? forecastSpend(spent, daysElapsed, daysTotal, past) : { value: spent, lo: spent, hi: spent }
   const available = s.saldoCuenta === null ? null : Math.round((s.saldoCuenta - pendingSpend) * 100) / 100
   return {
     start,
@@ -492,7 +549,8 @@ export function monthPace(s: MonthSummary, fiscal: string, today: ISODate, pendi
     overdue: today >= end,
     spent,
     perDay: Math.round(perDay * 100) / 100,
-    projected: Math.round((spent + perDay * daysLeft) * 100) / 100,
+    projected: forecast && Math.round(forecast.value * 100) / 100,
+    range: forecast && { lo: Math.round(forecast.lo), hi: Math.round(forecast.hi) },
     available,
     availablePerDay: available === null ? null : Math.round((available / Math.max(1, daysLeft)) * 100) / 100,
   }

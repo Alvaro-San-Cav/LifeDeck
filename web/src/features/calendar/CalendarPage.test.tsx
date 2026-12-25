@@ -19,6 +19,8 @@ const m = vi.hoisted(() => ({
   },
   tasks: [] as unknown[],
   contacts: [] as unknown[],
+  habits: [] as unknown[],
+  logs: [] as unknown[],
 }))
 
 vi.mock('./api', () => ({
@@ -34,8 +36,8 @@ vi.mock('./tasks', () => ({
 }))
 vi.mock('../contacts/api', () => ({ useContacts: () => ({ data: m.contacts }) }))
 vi.mock('../progress/api', () => ({
-  useProgressHabits: () => ({ data: [] }),
-  useProgressLogs: () => ({ data: [] }),
+  useProgressHabits: () => ({ data: m.habits }),
+  useProgressLogs: () => ({ data: m.logs }),
 }))
 vi.mock('./EventSheet', () => ({ EventSheet: () => null }))
 vi.mock('./WorkScheduleCard', () => ({ WorkScheduleCard: () => null }))
@@ -61,6 +63,22 @@ describe('CalendarPage', () => {
     m.status = { data: undefined, isPending: false, isError: false }
     m.tasks = []
     m.contacts = []
+    m.habits = []
+    m.logs = []
+  })
+
+  it('hoy, con hábitos por hacer, no sale como 100 % ni como día perfecto', () => {
+    const habit = (id: string) => ({ id, name: id, type: 'boolean', target_qty: 1, days_of_week: [0, 1, 2, 3, 4, 5, 6], archived: false, created_at: `${today}T00:00:00`, sort_order: 0 })
+    m.habits = [habit('a'), habit('b')]
+    m.logs = [{ habit_id: 'a', date: today, value: 1, skipped: false }]
+    const { unmount } = renderPage()
+    expect(screen.queryByRole('button', { name: /hábitos 100%/ })).toBeNull()
+    expect(screen.queryByText(/día perfecto/)).toBeNull()
+    unmount()
+    m.logs = ['a', 'b'].map((habit_id) => ({ habit_id, date: today, value: 1, skipped: false }))
+    renderPage()
+    expect(screen.getByRole('button', { name: /hábitos 100%/ })).toBeInTheDocument()
+    expect(screen.getByText('1 día perfecto')).toBeInTheDocument()
   })
 
   it('sin Google: agenda propia con tareas, vencidas y cumpleaños; conexión al final', () => {

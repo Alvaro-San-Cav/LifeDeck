@@ -14,7 +14,7 @@
 //    con precisión limitada, por eso se compara contigo mismo y no contra cifras absolutas.
 import { addDays } from '../../lib/dates.ts'
 import { circularDiff, circularMeanMinutes, formatDuration, formatHHMM, minutesOfDay, parseHHMM } from './compute.ts'
-import { asleepMin } from './regularity.ts'
+import { asleepMin, efficiencyOf } from './regularity.ts'
 import type { SleepLog } from './types'
 
 export type SleepTip = { text: string; why: string; tone: 'success' | 'warning' | 'danger' }
@@ -50,7 +50,8 @@ function stagePct(l: SleepLog, key: 'rem_s' | 'deep_s'): number | null {
 
 /** Tu base personal con las noches anteriores (excluye la que se evalúa). */
 export function baseline(history: readonly SleepLog[]): Baseline {
-  const asleep = history.map(asleepMin).filter((x): x is number => x !== null)
+  const eff = efficiencyOf(history)
+  const asleep = history.map((l) => asleepMin(l, eff)).filter((x): x is number => x !== null)
   const beds = history.filter((l) => l.bed_at).map((l) => minutesOfDay(l.bed_at!))
   const wakes = history.filter((l) => l.wake_at).map((l) => minutesOfDay(l.wake_at!))
   const rem = history.map((l) => stagePct(l, 'rem_s')).filter((x): x is number => x !== null)
@@ -66,9 +67,9 @@ export function baseline(history: readonly SleepLog[]): Baseline {
 }
 
 /** Deuda de los últimos 7 días frente a 7 h dormido (mínimo saludable), sin que dormir de más la borre. */
-function weekDeficit(week: readonly SleepLog[]): number {
+function weekDeficit(week: readonly SleepLog[], eff: number): number {
   return week.reduce((s, l) => {
-    const a = asleepMin(l)
+    const a = asleepMin(l, eff)
     return a === null ? s : s + Math.max(0, 420 - a)
   }, 0)
 }
@@ -90,7 +91,8 @@ export function sleepTip(last: SleepLog | null | undefined, history: readonly Sl
   const prev = history.filter((l) => l.date < last.date)
   const base = baseline(prev)
   const week = history.filter((l) => l.date > addDays(last.date, -7) && l.date <= last.date)
-  const asleep = asleepMin(last)
+  const eff = efficiencyOf(history)
+  const asleep = asleepMin(last, eff)
   const targetBed = parseHHMM(t.target_bed)
   const targetWake = parseHHMM(t.target_wake)
   const usualWake = base.wake ?? targetWake
@@ -98,7 +100,7 @@ export function sleepTip(last: SleepLog | null | undefined, history: readonly Sl
   const wakeVsUsual = last.wake_at ? circularDiff(minutesOfDay(last.wake_at), usualWake) : null
   const bedVsUsual = last.bed_at ? circularDiff(minutesOfDay(last.bed_at), usualBed) : null
   const vsMedian = asleep !== null && base.asleep !== null ? asleep - base.asleep : null
-  const deficit = weekDeficit(week)
+  const deficit = weekDeficit(week, eff)
   const caffeineCut = hhmm(targetBed - 6 * 60)
   const est = last.garmin?.total_s ? '' : ' (estimado: tiempo en cama × 0,9)'
 

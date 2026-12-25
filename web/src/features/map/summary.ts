@@ -28,9 +28,11 @@ export function daySummary(points: readonly Pt[], segs: readonly Segment[], plac
   let walkMs = 0
   for (const s of segs) {
     if (s.kind === 'stay') {
-      const k = placeFor(s, places)?.kind ?? 'sin'
+      const place = placeFor(s, places)
+      const k = place?.kind ?? 'sin'
       byKind[k] = (byKind[k] ?? 0) + (s.to - s.from)
-      if (k === 'casa') homeMs += s.to - s.from
+      // La casa de un contacto no es estar en casa.
+      if (k === 'casa' && !place?.contact_id) homeMs += s.to - s.from
     } else if (s.motion && ON_FOOT.has(s.motion)) {
       // Un trayecto «andando» puede llevar dentro el metro: solo cuentan los saltos a paso de persona y con GPS.
       const pts = denoise(points.slice(s.i, s.j + 1))

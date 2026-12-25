@@ -79,6 +79,31 @@ export function dropPrivate(rows: LocationRow[], zones: readonly PrivateZone[]):
   return rows.filter((r) => !zones.some((z) => distM(r, z) <= z.radius_m))
 }
 
+/** Parado basta un punto cada 10 s. Con 30 s, o contando también los puntos sin `motion`, el Mapa cambiaba paradas en 1 de cada 4 días. */
+export const STILL_STEP_MS = 10_000
+/** Más lejos que esto del último guardado ya no es estar quieto en el mismo sitio. */
+export const STILL_M = 5
+const STILL_SPEED = 0.5
+
+// Sin motion no se sabe si estabas quieto: se guarda.
+const isStill = (r: LocationRow) => r.motion === 'stationary' && (r.speed === null || r.speed < STILL_SPEED)
+
+/**
+ * Quita los puntos repetidos de estar quieto. Overland manda uno por segundo también en reposo (el 90 % de las filas):
+ * unos 15 MB al día contra los 500 MB del plan gratuito. Los de movimiento se guardan todos, y también el primero y el
+ * último de cada lote. La misma regla, en SQL, está en thin_location_points (0072) para lo que ya había guardado.
+ */
+export function thinStill(rows: readonly LocationRow[]): LocationRow[] {
+  const sorted = [...rows].sort((a, b) => (a.t < b.t ? -1 : a.t > b.t ? 1 : 0))
+  const out: LocationRow[] = []
+  for (const [i, r] of sorted.entries()) {
+    const last = out[out.length - 1]
+    const repeated = last && i < sorted.length - 1 && isStill(r) && Date.parse(r.t) - Date.parse(last.t) < STILL_STEP_MS && distM(last, r) <= STILL_M
+    if (!repeated) out.push(r)
+  }
+  return out
+}
+
 /** Más puntos por petición se rechazan (Overland envía lotes de 50–1000 según su ajuste). */
 export const MAX_POINTS = 5000
 /** Puntos con peor precisión que esto no sirven para el mapa (wifi/antena lejana). */
@@ -162,7 +187,8 @@ export async function handleLocation(req: Request, store: LocationStore): Promis
   }
   const parsed = parseOverland(body, userId)
   const rows = parsed.length ? dropPrivate(parsed, await store.loadPrivateZones(userId)) : parsed
-  for (let i = 0; i < rows.length; i += 1000) await store.insertPoints(rows.slice(i, i + 1000))
+  const keep = thinStill(rows)
+  for (let i = 0; i < keep.length; i += 1000) await store.insertPoints(keep.slice(i, i + 1000))
   // Avisos de cercanía: con los puntos del lote, incluidos los de zonas privadas (no se guardan, pero estar cerca de
   // casa de alguien no depende de eso). Un fallo aquí no debe hacer que Overland reenvíe el lote.
   try {
@@ -171,5 +197,5 @@ export async function handleLocation(req: Request, store: LocationStore): Promis
     console.error('place alerts', e instanceof Error ? e.message : String(e))
   }
   // Aunque se hayan descartado puntos malos, el lote está procesado: Overland puede borrarlo.
-  return json({ result: 'ok', saved: rows.length, private: parsed.length - rows.length })
+  return json({ result: 'ok', saved: keep.length, private: parsed.length - rows.length })
 }

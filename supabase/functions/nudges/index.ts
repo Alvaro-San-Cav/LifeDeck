@@ -243,7 +243,7 @@ async function notifyAir(
       const tz = tzByUser.get(u) ?? ''
       const [readRes, placeRes, pointRes, sleepRes] = await Promise.all([
         db.from('air_readings').select('device_id, at, co2').eq('user_id', u).gte('at', since).order('at', { ascending: true }).limit(200),
-        db.from('places').select('lat, lon, radius_m, private').eq('user_id', u).eq('kind', 'casa'),
+        db.from('places').select('lat, lon, radius_m, private').eq('user_id', u).eq('kind', 'casa').is('contact_id', null),
         // Último punto sin límite de antigüedad: atHomeFrom decide si vale (con «Casa» privada no caduca).
         db.from('location_points').select('t, lat, lon').eq('user_id', u).order('t', { ascending: false }).limit(1),
         db.from('sleep_logs').select('bed_at, wake_at').eq('user_id', u).eq('date', airNightDate(tz, now)).maybeSingle(),
@@ -332,7 +332,7 @@ async function notifyAdvice(
 
       const since = new Date(now.getTime() - 29 * 86_400_000).toISOString().slice(0, 10)
       const [placeRes, pointRes, sleepRes, dailyRes, roomRes] = await Promise.all([
-        db.from('places').select('lat, lon, radius_m, private').eq('user_id', u).eq('kind', 'casa').order('created_at', { ascending: true }),
+        db.from('places').select('lat, lon, radius_m, private').eq('user_id', u).eq('kind', 'casa').is('contact_id', null).order('created_at', { ascending: true }),
         db.from('location_points').select('t, lat, lon').eq('user_id', u).order('t', { ascending: false }).limit(1),
         db.from('sleep_logs').select('bed_at, wake_at, garmin').eq('user_id', u).eq('date', today).maybeSingle(),
         db.from('garmin_daily').select('date, rhr, hrv_night').eq('user_id', u).gte('date', since),

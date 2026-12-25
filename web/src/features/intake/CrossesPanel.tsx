@@ -39,7 +39,7 @@ export function CrossesPanel({ logs, substance, today }: { logs: IntakeLog[]; su
 
   const loading = sleep.isLoading || daily.isLoading || workouts.isLoading
   const failed = [sleep, daily, workouts].some((q) => q.isError)
-  const found = [...res.found].sort((a, b) => Math.abs(b.d) - Math.abs(a.d))
+  const found = [...res.found].sort((a, b) => Number(b.clear) - Number(a.clear) || Math.abs(b.d) - Math.abs(a.d))
   const label = SUBSTANCE_LABEL[substance]
   const empty = !found.length && !others.length && !res.trend
 
@@ -56,9 +56,9 @@ export function CrossesPanel({ logs, substance, today }: { logs: IntakeLog[]; su
           {res.trend && (
             <p className="text-[13px]">
               <span className="readout-k block">Dosis y efecto</span>
-              {Math.abs(res.trend.rho) < 0.2 ? 'Sin relación clara' : res.trend.rho < 0 ? 'Cuanto más, más baja' : 'Cuanto más, más alta'}:{' '}
+              {!res.trend.clear || Math.abs(res.trend.rho) < 0.2 ? 'Sin relación clara' : res.trend.rho < 0 ? 'Cuanto más, más baja' : 'Cuanto más, más alta'}:{' '}
               <span className="text-muted">
-                {res.trend.label} (rho {nf2.format(res.trend.rho)} · {res.trend.n} noches, {strength(res.trend.rho)}).
+                {res.trend.label} (rho {nf2.format(res.trend.rho)} · {res.trend.n} noches{res.trend.clear ? `, ${strength(res.trend.rho)}` : ''}).
               </span>
             </p>
           )}
@@ -142,7 +142,7 @@ function CompareRow({ c }: { c: Compare }) {
         <span className="text-[14px]">{c.title}</span>
         <span className={cx('shrink-0 text-[12px] tabular', TONE_TEXT[t])}>
           {sign}
-          {fmtCross(Math.abs(diff), c.fmt === 'pct' ? 'num' : c.fmt, c.fmt === 'pct' ? 'pts' : c.unit)} · {effectLabel(c.d)}
+          {fmtCross(Math.abs(diff), c.fmt === 'pct' ? 'num' : c.fmt, c.fmt === 'pct' ? 'pts' : c.unit)} · {effectLabel(c.d, c.clear)}
         </span>
       </div>
       <span className="readout-k">{c.context}</span>

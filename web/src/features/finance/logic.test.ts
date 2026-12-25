@@ -9,6 +9,8 @@ import {
   parseAmount,
   parseQuick,
   avgClosedSpend,
+  forecastSpend,
+  pastMonths,
   defaultEntryDate,
   fiscalMonth,
   historyPoints,
@@ -343,7 +345,8 @@ describe('monthPace', () => {
       overdue: false,
       spent: 320,
       perDay: 80,
-      projected: 2480,
+      projected: null,
+      range: null,
       available: 1480,
     })
     expect(p.availablePerDay).toBeCloseTo(54.81, 2)
@@ -352,6 +355,41 @@ describe('monthPace', () => {
   it('sin datos de nómina: del día 1 a un mes después; sin saldo no hay disponible', () => {
     const p = monthPace(summary({ gastos: 100 }), '2026-11', '2026-11-10')
     expect(p).toMatchObject({ start: '2026-11-01', end: '2026-12-01', estimated: true, daysElapsed: 10, available: null, availablePerDay: null })
+  })
+
+  // Seis meses de 30 días: 20 € diarios y el alquiler (400 €) el día 3 → 1.000 € cada uno, con alguno más caro.
+  const past = Array.from({ length: 6 }, (_, k) => ({
+    days: 30,
+    spend: [{ day: 3, amount: 400 }, ...Array.from({ length: 30 }, (_, i) => ({ day: i + 1, amount: 20 + (k % 3) }))],
+  }))
+
+  it('previsión: el alquiler del principio no se repite cada semana', () => {
+    // Día 10 con 600 € gastados: el ritmo a secas diría 1.800 €; lo normal es acabar cerca de 1.000-1.300 €.
+    const f = forecastSpend(600, 10, 30, past)!
+    expect(f.value).toBeLessThan(1400)
+    expect(f.lo).toBeLessThanOrEqual(f.value)
+    expect(f.hi).toBeGreaterThanOrEqual(f.value)
+    expect(f.lo).toBeGreaterThanOrEqual(600)
+  })
+
+  it('previsión: ni la primera semana ni con menos de tres meses; al final es casi lo gastado', () => {
+    expect(forecastSpend(500, 5, 30, past)).toBeNull()
+    expect(forecastSpend(500, 15, 30, past.slice(0, 2))).toBeNull()
+    expect(forecastSpend(980, 30, 30, past)!.value).toBeCloseTo(980)
+  })
+
+  it('pastMonths: solo meses cerrados con cobro; acaban donde empieza el siguiente', () => {
+    const g = (f: string, i: number, t = 'GASTO') => ({ f, i, t, c: 'x', cat: 'y' })
+    const rows = [
+      { month: '2026-11', data: { estado: 'CERRADO', inicio_nomina: '2026-10-27', movimientos: [g('2026-10-27', 10), g('2026-11-05', 5), g('2026-11-06', 900, 'INGRESO')] } },
+      { month: '2026-10', data: { estado: 'CERRADO', inicio_nomina: '2026-09-28', movimientos: [g('2026-09-27', 7)] } },
+      { month: '2026-09', data: { estado: 'CERRADO', movimientos: [g('2026-09-01', 7)] } },
+      { month: '2026-12', data: { estado: 'ABIERTO', inicio_nomina: '2026-11-26', movimientos: [g('2026-11-27', 7)] } },
+    ]
+    expect(pastMonths(rows)).toEqual([
+      { days: 29, spend: [{ day: 1, amount: 7 }] },
+      { days: 30, spend: [{ day: 10, amount: 5 }, { day: 1, amount: 10 }] },
+    ])
   })
 
   it('nómina vencida sin cerrar el mes', () => {

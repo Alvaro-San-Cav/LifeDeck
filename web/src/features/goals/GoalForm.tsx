@@ -5,7 +5,7 @@ import { ColorPicker, IconPicker, ItemIcon } from '../../components/icons'
 import { todayLocal } from '../../lib/dates'
 import { inSentence } from '../../lib/factFormat'
 import { parseNum } from './format'
-import { NOTE_MAX, endOfMonth, endOfYear, validateForm, type GoalFormValues, type ValidGoal } from './form'
+import { NOTE_MAX, START_NEEDED, endOfMonth, endOfYear, validateForm, type GoalFormValues, type ValidGoal } from './form'
 import { TextArea } from './parts'
 import { CategoryPicker } from './CategoryChips'
 import { GoalInsights } from '../training/GoalInsights'
@@ -40,7 +40,10 @@ export function GoalForm({
   const submit = (e: FormEvent) => {
     e.preventDefault()
     const r = validateForm(v)
-    if (!r.ok) return setError(r.error)
+    if (!r.ok) {
+      if (r.error === START_NEEDED) setMore(true)
+      return setError(r.error)
+    }
     setError(null)
     onSubmit(r.goal)
   }
@@ -112,6 +115,7 @@ export function GoalForm({
             label="Valor inicial"
             hint="Desde dónde partes. Para bajar de peso, por ejemplo, tu peso actual."
             inputMode="decimal"
+            placeholder="0"
             value={v.start}
             onChange={set('start')}
           />

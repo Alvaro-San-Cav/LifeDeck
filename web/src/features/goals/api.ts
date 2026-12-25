@@ -2,6 +2,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback } from 'react'
 import { todayLocal } from '../../lib/dates'
+import { fetchAllPages } from '../../lib/paginate'
 import { queryKeys } from '../../lib/queryClient'
 import { isSupabaseConfigured, supabase } from '../../lib/supabase'
 import type { Database, Goal, GoalEntry } from '../../types/db'
@@ -290,14 +291,19 @@ export function useGoalEntries(goalId: string) {
     queryKey: entryKeys.goal(goalId),
     enabled: isSupabaseConfigured,
     queryFn: async (): Promise<GoalEntry[]> => {
-      const { data, error } = await supabase
-        .from('goal_entries')
-        .select('*')
-        .eq('goal_id', goalId)
-        .order('date', { ascending: true })
-        .order('created_at', { ascending: true })
-      if (error) throw error
-      return sortEntries(((data ?? []) as GoalEntry[]).map(normalizeEntry))
+      // Paginado: una meta de pasos apunta varias veces al día y, pasado el tope de 1000 filas, se perdían las últimas.
+      const rows = await fetchAllPages<GoalEntry>(
+        (a, b) =>
+          supabase
+            .from('goal_entries')
+            .select('*')
+            .eq('goal_id', goalId)
+            .order('date', { ascending: true })
+            .order('created_at', { ascending: true })
+            .order('id', { ascending: true })
+            .range(a, b) as unknown as PromiseLike<{ data: GoalEntry[] | null; error: unknown }>,
+      )
+      return sortEntries(rows.map(normalizeEntry))
     },
   })
 }

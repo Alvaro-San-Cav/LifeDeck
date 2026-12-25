@@ -19,24 +19,43 @@ type Row = { kind: PcKind; started_at: string; ended_at: string }
 const toSession = (r: Row): PcSession => ({ kind: r.kind, start: Date.parse(r.started_at), end: Date.parse(r.ended_at) })
 
 /**
+ * Marca (tramo de duración cero) de cuándo empezó a medirse el uso, si fue antes de lo cargado: sin ella, los días sin
+ * tocar el ordenador del principio de la ventana parecían «sin medir» y la media salía alta. No suma tiempo.
+ */
+async function measuredMark(before: string): Promise<PcSession[]> {
+  const { data, error } = (await db
+    .from('pc_sessions')
+    .select('kind, started_at, ended_at')
+    .in('kind', ['active', 'media'])
+    .lt('ended_at', before)
+    .order('started_at', { ascending: true })
+    .limit(1)) as unknown as { data: Row[] | null; error: unknown }
+  if (error) throw error
+  return (data ?? []).map(toSession).map((s) => ({ ...s, end: s.start }))
+}
+
+/**
  * Tramos de la ventana (`days` días hasta `today`), antiguos primero. Paginado: PostgREST corta cada respuesta
  * a `max-rows` (1000) y `.limit()` no lo sube; en orden ascendente lo que se perdía eran los tramos más recientes.
  */
 export async function fetchPcSessions(today: string = todayLocal(), days: number = PC_DAYS): Promise<PcSession[]> {
   // Día local (no UTC) y un día de margen por la zona horaria.
   const from = `${addDays(today, -days - 1)}T00:00:00Z`
-  const rows = await fetchAllPages<Row>(
-    (a, b) =>
-      db
-        .from('pc_sessions')
-        .select('kind, started_at, ended_at')
-        .gte('ended_at', from)
-        .order('started_at', { ascending: true })
-        // started_at se repite entre tipos: sin desempate las páginas podrían solaparse.
-        .order('id', { ascending: true })
-        .range(a, b) as unknown as PromiseLike<{ data: Row[] | null; error: unknown }>,
-  )
-  return rows.map(toSession)
+  const [mark, rows] = await Promise.all([
+    measuredMark(from),
+    fetchAllPages<Row>(
+      (a, b) =>
+        db
+          .from('pc_sessions')
+          .select('kind, started_at, ended_at')
+          .gte('ended_at', from)
+          .order('started_at', { ascending: true })
+          // started_at se repite entre tipos: sin desempate las páginas podrían solaparse.
+          .order('id', { ascending: true })
+          .range(a, b) as unknown as PromiseLike<{ data: Row[] | null; error: unknown }>,
+    ),
+  ])
+  return [...mark, ...rows.map(toSession)]
 }
 
 /** Tramos que tocan el intervalo [from, to) (instantes ISO), antiguos primero. Paginado como fetchPcSessions. */

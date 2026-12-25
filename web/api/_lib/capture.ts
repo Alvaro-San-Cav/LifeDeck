@@ -296,6 +296,11 @@ function dateIn(v: unknown, today: string | null, from: number, to: number): str
 }
 /** Hasta cuántos días atrás vale una fecha dicha para gastos y peso. */
 const PAST_DAYS = 31
+/** Día de algo ya hecho: la fecha dicha o, sin ella, hoy/ayer. null = fecha futura o demasiado antigua: no se apunta en otro día. */
+function pastDay(r: Record<string, unknown>, day: CaptureDay, today: string): string | null {
+  if (typeof r.date === 'string' && r.date.trim()) return dateIn(r.date.trim(), today, -PAST_DAYS, 0)
+  return day === 'yesterday' ? shiftDay(today, -1) : today
+}
 /** Hasta cuándo vale la fecha de una tarea. */
 const TASK_DAYS = 366
 
@@ -439,6 +444,8 @@ export function sanitizeCapture(
       if (!t) continue
       const u = contactValue(field, r)
       if (u) actions.push({ type: 'contact_update', ...t, field, ...u })
+      // Dicho pero no válido (correo mal, día 3 del mes 13): que se vea en «Sin apuntar».
+      else dropped.push([t.contact_name, clean(r.text, 120) ?? (r.dom && r.month ? `${String(r.dom)}/${String(r.month)}` : null)].filter(Boolean).join(': '))
     } else if (r.type === 'contact_remove') {
       const field = r.field as ContactField
       // Se quita un elemento de una lista o se vacía un campo de un valor; cumpleaños y fechas, desde la ficha.
@@ -459,19 +466,31 @@ export function sanitizeCapture(
       const kind: MoneyKind | null = r.kind === 'gasto' ? 'GASTO' : r.kind === 'ingreso' ? 'INGRESO' : null
       const amount = Math.round(Number(r.amount) * 100) / 100
       const concept = clean(r.text, 120)
-      if (!kind || !(amount > 0 && amount < 1_000_000) || !concept || !today) continue
-      const date = dateIn(r.date, today, -PAST_DAYS, 0) ?? (day === 'yesterday' ? shiftDay(today, -1) : today)
+      if (!kind || !(amount > 0 && amount < 1_000_000) || !today) continue
+      const date = pastDay(r, day, today)
+      if (!concept || !date) {
+        dropped.push([concept, `${String(amount).replace('.', ',')} €`, !date && String(r.date)].filter(Boolean).join(' '))
+        continue
+      }
       const category = clean(r.category, 100)
       actions.push({ type: 'money', date, kind, amount, concept, category })
     } else if (r.type === 'weight') {
       const kg = Math.round(Number(r.value) * 10) / 10
       if (!(kg >= 20 && kg <= 300) || !today) continue
-      const date = dateIn(r.date, today, -PAST_DAYS, 0) ?? (day === 'yesterday' ? shiftDay(today, -1) : today)
+      const date = pastDay(r, day, today)
+      if (!date) {
+        dropped.push(`${String(kg).replace('.', ',')} kg ${String(r.date)}`)
+        continue
+      }
       actions.push({ type: 'weight', date, kg })
     } else if (r.type === 'workout') {
       const kind = WORKOUT_KINDS.includes(r.kind as WorkoutKind) ? (r.kind as WorkoutKind) : null
       if (!kind || !today) continue
-      const date = dateIn(r.date, today, -PAST_DAYS, 0) ?? (day === 'yesterday' ? shiftDay(today, -1) : today)
+      const date = pastDay(r, day, today)
+      if (!date) {
+        dropped.push(`${clean(r.text, 80) ?? 'entreno'} ${String(r.date)}`)
+        continue
+      }
       const time = typeof r.time === 'string' && HHMM.test(r.time) ? r.time : null
       const minutes = num(r.minutes, 1, 1440, 0)
       const km = num(r.km, 0.1, 500, 2)
@@ -479,7 +498,11 @@ export function sanitizeCapture(
       actions.push({ type: 'workout', date, time, kind, title: clean(r.text, 80), minutes, km, rpe })
     } else if (r.type === 'sleep') {
       if (!today) continue
-      const date = dateIn(r.date, today, -PAST_DAYS, 0) ?? (day === 'yesterday' ? shiftDay(today, -1) : today)
+      const date = pastDay(r, day, today)
+      if (!date) {
+        dropped.push(`sueño ${String(r.date)}`)
+        continue
+      }
       const bed = typeof r.bed === 'string' && HHMM.test(r.bed) ? r.bed : null
       const wake = typeof r.wake === 'string' && HHMM.test(r.wake) ? r.wake : null
       const quality = int(r.value, 1, 5)
@@ -488,7 +511,10 @@ export function sanitizeCapture(
     } else if (r.type === 'event') {
       const title = clean(r.text, 200)
       const date = dateIn(r.date, today, 0, TASK_DAYS)
-      if (!title || !date) continue
+      if (!title || !date) {
+        if (title) dropped.push(title)
+        continue
+      }
       const time = typeof r.time === 'string' && HHMM.test(r.time) ? r.time : null
       const end = time && typeof r.end_time === 'string' && HHMM.test(r.end_time) && r.end_time > time ? r.end_time : null
       actions.push({ type: 'event', title, date, time, end_time: end, place: clean(r.place, 120) })

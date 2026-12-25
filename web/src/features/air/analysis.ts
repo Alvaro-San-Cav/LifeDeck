@@ -98,7 +98,8 @@ export function presenceAt(points: readonly Pt[], homes: readonly Place[], times
   return out
 }
 
-export const homesOf = (places: readonly Place[]) => places.filter((p) => p.kind === 'casa')
+/** Tus casas: la de un contacto (sitio con `contact_id`) no lo es. */
+export const homesOf = (places: readonly Place[]) => places.filter((p) => p.kind === 'casa' && !p.contact_id)
 
 // ---------- Resúmenes ----------
 

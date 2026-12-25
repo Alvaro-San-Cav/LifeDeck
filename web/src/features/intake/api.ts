@@ -2,6 +2,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { addDays, todayLocal } from '../../lib/dates'
+import { fetchAllPages } from '../../lib/paginate'
 import { isSupabaseConfigured, supabase } from '../../lib/supabase'
 import type { IntakeLog, Substance } from './logic'
 
@@ -28,24 +29,26 @@ export const intakeKeys = { all: ['intake'] as const, list: ['intake', 'list'] a
 const COLS = 'id, substance, kind, amount, taken_at'
 
 /**
- * Tomas de la ventana (recientes primero) más la última de alcohol y de nicotina aunque quede fuera:
- * «días sin beber» y «última nicotina» no pueden pasar a «sin registros» cuando la racha supera la ventana.
+ * Tomas de la ventana (recientes primero) más, aunque queden fuera, la última de alcohol y de nicotina y todas las de
+ * suplementos: «días sin beber» no puede pasar a «sin registros» cuando la racha supera la ventana, y la racha de un
+ * suplemento y su «antes / después» se cuentan desde la primera toma.
  */
 export async function fetchIntake(today: string = todayLocal()): Promise<IntakeLog[]> {
   // Día local (no UTC) y un día de margen por la zona horaria.
   const from = `${addDays(today, -INTAKE_DAYS - 1)}T00:00:00Z`
-  const [recent, ...last] = await Promise.all([
-    db.from('intake_logs').select(COLS).gte('taken_at', from).order('taken_at', { ascending: false }).limit(5000),
+  const pages = (build: () => { range: (a: number, b: number) => unknown }) =>
+    fetchAllPages<IntakeLog>((a, b) => build().range(a, b) as PromiseLike<{ data: IntakeLog[] | null; error: unknown }>)
+  const [rows, supplements, ...last] = await Promise.all([
+    pages(() => db.from('intake_logs').select(COLS).gte('taken_at', from).order('taken_at', { ascending: false }).order('id', { ascending: true })),
+    pages(() => db.from('intake_logs').select(COLS).eq('substance', 'supplement').lt('taken_at', from).order('taken_at', { ascending: false }).order('id', { ascending: true })),
     ...(['alcohol', 'nicotine'] as const).map((s) =>
       db.from('intake_logs').select(COLS).eq('substance', s).order('taken_at', { ascending: false }).limit(1),
     ),
   ])
-  for (const r of [recent, ...last]) if (r.error) throw r.error
-  const rows = (recent.data ?? []) as IntakeLog[]
+  for (const r of last) if (r.error) throw r.error
   const seen = new Set(rows.map((r) => r.id))
   // Las antiguas van al final: la lista sigue ordenada de reciente a antigua.
-  const older = last
-    .flatMap((r) => (r.data ?? []) as IntakeLog[])
+  const older = [...last.flatMap((r) => (r.data ?? []) as IntakeLog[]), ...supplements]
     .filter((r) => !seen.has(r.id))
     .sort((a, b) => b.taken_at.localeCompare(a.taken_at))
   return [...rows, ...older].map((r) => ({ ...r, amount: Number(r.amount) }))

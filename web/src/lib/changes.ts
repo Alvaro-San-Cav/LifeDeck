@@ -1,6 +1,8 @@
 // «Qué ha cambiado»: cada variable de la tabla diaria en los últimos días frente a tu propia base de las semanas
 // anteriores, señales cuando varias se mueven a la vez y posibles explicaciones con las relaciones ya conocidas.
-// Lógica pura y sin dependencias de la app: la usan la página y el informe semanal del servidor.
+// Un cambio solo sale si es apreciable y supera tu vaivén normal: comparar 7 días con 28 en 40 variables da «cambios»
+// aunque no haya pasado nada. Lógica pura: la usan la página y el informe semanal del servidor.
+import { beatsChance, groupsP, lag1 } from './chance.ts'
 import { relations, type FactDay, type FactVar } from './relations.ts'
 
 export const RECENT_DAYS = 7
@@ -9,6 +11,8 @@ export const BASE_DAYS = 28
 export const MIN_RECENT = 3
 export const MIN_BASE = 10
 /** Tamaño del cambio en desviaciones típicas de tu día a día: 0,5 se nota, 1 es grande. */
+/** Falsas alarmas admitidas: más que en otras pantallas, porque una semana son solo 7 días y si no, no se vería nada. */
+export const CHANGES_FALSE = 0.2
 export const D_NOTABLE = 0.5
 export const D_STRONG = 1
 
@@ -26,6 +30,8 @@ export interface Change {
   pct: number | null
   /** diff / desviación típica diaria de la base. */
   d: number
+  /** Probabilidad de un cambio así sin que haya cambiado nada, mirando solo esta variable. */
+  p: number
   level: 'notable' | 'fuerte'
   tone: Tone
   /** Días seguidos (los últimos) fuera de lo normal en el sentido del cambio. */
@@ -51,8 +57,8 @@ export function windows(days: readonly FactDay[], recentDays = RECENT_DAYS, base
   return { recent: days.slice(cut), base: days.slice(Math.max(0, cut - baseDays), cut) }
 }
 
-/** Cambio de una variable; null si faltan datos, no varía o el cambio es pequeño. */
-export function changeOf(w: Windows, v: FactVar): Change | null {
+/** Diferencia de una variable, sea grande o pequeña; null si faltan datos o no varía. */
+function measure(w: Windows, v: FactVar): Change | null {
   const rec = w.recent.map((d) => d.v[v.key]).filter((x): x is number => x !== null && x !== undefined)
   const bas = w.base.map((d) => d.v[v.key]).filter((x): x is number => x !== null && x !== undefined)
   if (rec.length < MIN_RECENT || bas.length < MIN_BASE) return null
@@ -63,25 +69,32 @@ export function changeOf(w: Windows, v: FactVar): Change | null {
   if (!(s > 1e-9 * Math.max(1, Math.abs(base)))) return null
   const diff = recent - base
   const d = diff / s
-  if (Math.abs(d) < D_NOTABLE) return null
   const pct = base !== 0 ? diff / Math.abs(base) : null
-  // Un 2 % de diferencia no es noticia aunque la variable sea muy estable (peso, hora de levantarte).
-  if (pct !== null && Math.abs(pct) < 0.02) return null
   let streak = 0
   for (let i = w.recent.length - 1; i >= 0; i--) {
     const x = w.recent[i].v[v.key]
     if (x === null || x === undefined || Math.sign(x - base) !== Math.sign(diff) || Math.abs(x - base) < s) break
     streak++
   }
-  return { key: v.key, n: rec.length, nBase: bas.length, recent, base, diff, pct, d, level: Math.abs(d) >= D_STRONG ? 'fuerte' : 'notable', tone: toneOf(v, diff), streak }
+  return { key: v.key, n: rec.length, nBase: bas.length, recent, base, diff, pct, d, p: groupsP(rec, bas, lag1(bas)), level: Math.abs(d) >= D_STRONG ? 'fuerte' : 'notable', tone: toneOf(v, diff), streak }
 }
 
-/** Todos los cambios, del más grande al más pequeño. */
+/** ¿Se nota? Un 2 % de diferencia no es noticia aunque la variable sea muy estable (peso, hora de levantarte). */
+const sizeable = (c: Change) => Math.abs(c.d) >= D_NOTABLE && (c.pct === null || Math.abs(c.pct) >= 0.02)
+
+/** Cambio de una variable; null si faltan datos, no varía o el cambio es pequeño. No mira si cabe en el azar. */
+export function changeOf(w: Windows, v: FactVar): Change | null {
+  const c = measure(w, v)
+  return c && sizeable(c) ? c : null
+}
+
+/** Los cambios apreciables que superan al azar contando todas las variables miradas, del más grande al más pequeño. */
 export function changes(days: readonly FactDay[], vars: readonly FactVar[], recentDays = RECENT_DAYS, baseDays = BASE_DAYS): Change[] {
   const w = windows(days, recentDays, baseDays)
-  return vars
-    .map((v) => changeOf(w, v))
-    .filter((c): c is Change => c !== null)
+  const all = vars.map((v) => measure(w, v)).filter((c): c is Change => c !== null)
+  const real = beatsChance(all, (c) => c.p, CHANGES_FALSE)
+  return all
+    .filter((c) => real.has(c) && sizeable(c))
     .sort((a, b) => Math.abs(b.d) - Math.abs(a.d))
 }
 

@@ -54,6 +54,16 @@ describe('metas automáticas', () => {
     ]
     expect(goalUpdates(goals, d, localDateOf).map((u) => [u.goal.id, u.value])).toEqual([['b', 1]])
   })
+  it('las de suma no cuentan lo de después de la fecha límite', () => {
+    expect(autoValue({ ...g('run_km'), deadline: '2026-11-02' }, d, localDateOf)).toBe(0)
+    expect(autoValue({ ...g('run_km'), deadline: '2026-11-03' }, d, localDateOf)).toBe(10.3)
+  })
+  it('una de suma completada a mano no se reabre; una de peso sí', () => {
+    const done = { id: 'a', archived: false, current_value: 5, completed_at: iso('2026-11-02T10:00') }
+    expect(goalUpdates([{ ...done, ...g('run_km'), target_value: 12 }], d, localDateOf)).toEqual([])
+    expect(goalUpdates([{ ...done, ...g('run_km'), target_value: 10 }], d, localDateOf)).toHaveLength(1)
+    expect(goalUpdates([{ ...done, ...g('weight', 85), target_value: 75 }], d, localDateOf)).toHaveLength(1)
+  })
   it('«sin tocar»: sin historial y, en las de nivel, sin dato medido', () => {
     const e = [{ id: 'e1' }]
     // A mano y de suma: basta con que no haya registros.

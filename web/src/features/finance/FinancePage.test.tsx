@@ -30,6 +30,7 @@ vi.mock('./api', () => ({
   useFinanceHints: () => ({ data: { hints: [{ c: 'cafe', k: 'GASTO', cat: 'Comida', r: 'LI', n: 3 }], updatedAt: null } }),
   useFinanceSnapshots: () => ({ data: snapshots, isLoading: false, error: snapshotsError, refetch: refetchSnapshots }),
   useFinanceHistory: () => ({ data: historyRows, isLoading: false, error: null }),
+  usePastMonths: () => ({ data: [] }),
   useFinanceMonth: (m: string | null) => ({
     data: m ? { user_id: 'u', month: m, data: { ingresos: 1000, gastos: 777, estado: 'CERRADO' }, updated_at: '2026-10-25T00:00:00Z' } : null,
     isLoading: false,

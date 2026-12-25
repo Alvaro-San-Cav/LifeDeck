@@ -15,10 +15,8 @@ function Stat({ label, value, hint, tone }: { label: string; value: string; hint
 export function PaceCard({ pace, avgSpend }: { pace: Pace; avgSpend: number | null }) {
   const timeShare = pace.daysElapsed / pace.daysTotal
   // Comparación con la media de los meses cerrados: ¿acabarías gastando más o menos?
-  // Los primeros días un par de compras disparan la proyección: no se compara ni se avisa aún.
-  const early = pace.daysElapsed < 5
-  const vsAvg = !early && avgSpend && avgSpend > 0 ? pace.projected / avgSpend - 1 : null
-  const over = vsAvg !== null && vsAvg > 0.05
+  // Solo se avisa si hasta la parte baja del margen queda por encima.
+  const over = pace.range !== null && avgSpend !== null && avgSpend > 0 && pace.range.lo > avgSpend * 1.05
   const short = pace.available !== null && pace.available < 0
 
   return (
@@ -61,8 +59,14 @@ export function PaceCard({ pace, avgSpend }: { pace: Pace; avgSpend: number | nu
         <Stat label="Gastado" value={formatEur(pace.spent, false)} hint={`${formatEur(pace.perDay)} / día`} />
         <Stat
           label="Previsión"
-          value={formatEur(pace.projected, false)}
-          hint={early ? 'pocos días para estimar' : vsAvg === null ? 'al ritmo actual' :`${vsAvg >= 0 ? '+' : '−'}${Math.abs(Math.round(vsAvg * 100))} % vs media`}
+          value={pace.projected === null ? '—' : `${pace.daysLeft > 0 ? '≈ ' : ''}${formatEur(pace.projected, false)}`}
+          hint={
+            pace.range === null
+              ? 'aún es pronto para saberlo'
+              : pace.range.lo === pace.range.hi
+                ? 'mes completo'
+                : `entre ${formatEur(pace.range.lo, false)} y ${formatEur(pace.range.hi, false)}`
+          }
           tone={over ? 'text-warning' : undefined}
         />
         {pace.available !== null && (
@@ -77,6 +81,14 @@ export function PaceCard({ pace, avgSpend }: { pace: Pace; avgSpend: number | nu
           </>
         )}
       </div>
+      {pace.daysLeft > 0 && (
+        <p className="text-[11px] text-subtle">
+          {pace.range === null
+            ? 'La previsión sale pasada la primera semana, y con tres meses cerrados o más: antes falla demasiado.'
+            : 'Previsión con tu ritmo y lo que sueles gastar en lo que queda de mes. El margen es lo que falla en tus meses anteriores.'}
+          {avgSpend !== null && avgSpend > 0 && ` Un mes tuyo, de media: ${formatEur(avgSpend, false)}.`}
+        </p>
+      )}
     </section>
   )
 }

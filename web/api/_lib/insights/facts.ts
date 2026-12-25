@@ -3,7 +3,7 @@
 // Sale del resumen por días (summary.ts), así que usa las mismas cuentas que el resto de /api/insights.
 // Regla de huecos: un día sin dato vale null, nunca 0. Para las variables que son recuentos (minutos de YouTube,
 // gasto, cafés…) un 0 solo es un dato si ese día la fuente estaba «cubierta» (ver `covered`).
-import { weekdayMon0 } from '../../../src/lib/dates.ts'
+import { localDateOf, weekdayMon0 } from '../../../src/lib/dates.ts'
 import { relations, type FactDay, type FactVar, type RelationsResult } from '../../../src/lib/relations.ts'
 import type { Period } from './period.ts'
 import type { InsightsStore } from './store.ts'
@@ -140,12 +140,19 @@ export const MAX_FACT_DAYS = 400
 
 export async function buildFacts(store: InsightsStore, userId: string, period: Period, opts: { allowSensitive: boolean; now: Date }): Promise<FactsResult> {
   const s = await buildSummary(store, userId, period, 'day', { ...opts, extras: false })
+  // Los entrenos solo llegan al sincronizar Garmin, que lo hace la app al abrirla: después de la última sync, un día sin
+  // entrenos no es «no entrenaste», es que aún no se sabe. Sin cuenta de Garmin todo es a mano y no hay nada que esperar.
+  const [garmin] = await store.select(userId, { table: 'garmin_accounts', columns: 'last_sync_at', owner: 'user_id', limit: 1 })
+  const synced = typeof garmin?.last_sync_at === 'string' ? localDateOf(garmin.last_sync_at, period.timezone) : null
+  const lastWorkout = s.coverage.workouts?.last ?? ''
+  const workoutsTo = synced === null ? period.to : [synced, lastWorkout].sort()[1]
+  const endOf = (d: VarDef) => (d.source === 'workouts' && workoutsTo < period.to ? workoutsTo : period.to)
   const vars = FACT_VARS.filter((v) => opts.allowSensitive || !v.sensitive)
   const counts: Record<string, number> = Object.fromEntries(vars.map((v) => [v.key, 0]))
   const days: FactDay[] = s.buckets.map((b) => {
     const v: Record<string, number | null> = {}
     for (const d of vars) {
-      const raw = covered(b.key, s.coverage[d.source], d.mode, period.to) ? d.get(b) : null
+      const raw = covered(b.key, s.coverage[d.source], d.mode, endOf(d)) ? d.get(b) : null
       v[d.key] = raw
       if (raw !== null) counts[d.key]++
     }

@@ -13,6 +13,8 @@ export interface GarminDaily {
   intensity_vigorous: number | null
   floors: number | null
   kcal_active: number | null
+  /** Gasto total del día medido por el reloj (basal incluido). */
+  kcal_total?: number | null
   hrv_night: number | null
   hrv_week: number | null
   hrv_status: string | null
@@ -36,7 +38,7 @@ export function latestDay(rows: readonly GarminDaily[], today: string): GarminDa
   return newest(past.filter(hasData)) ?? newest(past)
 }
 
-type NumKey = { [K in keyof GarminDaily]: GarminDaily[K] extends number | null ? K : never }[keyof GarminDaily]
+type NumKey = { [K in keyof GarminDaily]-?: GarminDaily[K] extends number | null ? K : never }[keyof GarminDaily]
 
 /** Media de un campo en los `days` días hasta `end` (incluido), sin contar días sin dato. */
 export function avgOf(rows: readonly GarminDaily[], key: NumKey, end: string, days = 7): number | null {

@@ -1,5 +1,6 @@
 // Sueño frente al aire de la habitación, quitando lo que más lo enturbia (alcohol, café tarde, ordenador hasta tarde)
 // y buscando tu temperatura ideal para dormir. Lógica pura. Son comparaciones, no pruebas de causa.
+import { beatsChance, groupsP } from '../../lib/chance'
 import type { GarminDaily } from '../training/health'
 import type { IntakeLog } from '../intake/logic'
 import type { PcSession } from '../pc/logic'
@@ -65,7 +66,8 @@ export const METRICS: readonly { key: Metric; label: string; unit: string; bette
 ]
 
 const mean = (xs: readonly number[]) => (xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : null)
-const metricMean = (ns: readonly NightFull[], k: Metric) => mean(ns.map((n) => n[k]).filter((x): x is number => x !== null))
+const metricOf = (ns: readonly NightFull[], k: Metric) => ns.map((n) => n[k]).filter((x): x is number => x !== null)
+const metricMean = (ns: readonly NightFull[], k: Metric) => mean(metricOf(ns, k))
 
 /** Noches que valen para comparar: medidas en más de la mitad y sin alcohol, café tarde ni ordenador hasta tarde. */
 export const cleanNights = (ns: readonly NightFull[]) => ns.filter((n) => n.measured && n.air && !n.confounders.length)
@@ -76,6 +78,10 @@ export interface Split {
   b: { label: string; n: number }
   /** Diferencia «a − b» por métrica (null si falta en algún grupo). */
   diff: Record<Metric, number | null>
+  /** Probabilidad de esa diferencia por azar (1 si no se puede comparar). */
+  p: Record<Metric, number>
+  /** Métricas cuya diferencia supera al azar contando todas las comparadas. */
+  clear: Metric[]
 }
 
 const MIN_GROUP = 3
@@ -96,7 +102,8 @@ function split(ns: readonly NightFull[], factor: string, test: (n: NightFull) =>
       return [key, x === null || y === null ? null : x - y]
     }),
   ) as Record<Metric, number | null>
-  return { factor, a: { label: aLabel, n: a.length }, b: { label: bLabel, n: b.length }, diff }
+  const p = Object.fromEntries(METRICS.map(({ key }) => [key, groupsP(metricOf(a, key), metricOf(b, key))])) as Record<Metric, number>
+  return { factor, a: { label: aLabel, n: a.length }, b: { label: bLabel, n: b.length }, diff, p, clear: [] }
 }
 
 /** Aire cargado, calor y sequedad frente al resto, solo con noches limpias. */
@@ -109,6 +116,9 @@ export function sleepSplits(ns: readonly NightFull[]): { splits: Split[]; clean:
     split(clean, 'Temperatura', (n) => (n.air!.tempAvg === null ? null : n.air!.tempAvg > 20), 'más de 20 °C', '20 °C o menos'),
     split(clean, 'Humedad', (n) => (n.air!.humAvg === null ? null : n.air!.humAvg < HUM_LOW), `menos del ${HUM_LOW} %`, `${HUM_LOW} % o más`),
   ].filter((s): s is Split => s !== null)
+  const looked = splits.flatMap((s) => METRICS.filter((m) => s.diff[m.key] !== null).map((m) => ({ s, key: m.key })))
+  const real = beatsChance(looked, (l) => l.s.p[l.key])
+  for (const l of looked) if (real.has(l)) l.s.clear.push(l.key)
   return { splits, clean: clean.length, excluded }
 }
 
@@ -120,7 +130,10 @@ export interface TempBin {
   awakeMin: number | null
 }
 
-/** Noches limpias por grado de temperatura media de la habitación; la mejor franja por puntuación (≥ 3 noches). */
+/**
+ * Noches limpias por grado de temperatura media de la habitación; la mejor franja por puntuación (≥ 3 noches),
+ * solo si gana al resto de noches con claridad: siempre hay una franja «mejor», aunque la temperatura dé igual.
+ */
 export function idealTemp(ns: readonly NightFull[]): { bins: TempBin[]; best: TempBin | null; nights: number } {
   const clean = cleanNights(ns).filter((n) => n.air!.tempAvg !== null)
   const by = new Map<number, NightFull[]>()
@@ -132,6 +145,8 @@ export function idealTemp(ns: readonly NightFull[]): { bins: TempBin[]; best: Te
     .sort(([a], [b]) => a - b)
     .map(([from, list]) => ({ from, n: list.length, score: metricMean(list, 'score'), deepMin: metricMean(list, 'deepMin'), awakeMin: metricMean(list, 'awakeMin') }))
   const ok = bins.filter((b) => b.n >= MIN_GROUP && b.score !== null)
-  const best = clean.length >= 8 && ok.length >= 2 ? ok.reduce((x, y) => (y.score! > x.score! ? y : x)) : null
-  return { bins, best, nights: clean.length }
+  const top = clean.length >= 8 && ok.length >= 2 ? ok.reduce((x, y) => (y.score! > x.score! ? y : x)) : null
+  const rest = top ? clean.filter((n) => Math.floor(n.air!.tempAvg!) !== top.from) : []
+  const clear = top !== null && groupsP(metricOf(by.get(top.from)!, 'score'), metricOf(rest, 'score')) < 0.05 / ok.length
+  return { bins, best: clear ? top : null, nights: clean.length }
 }

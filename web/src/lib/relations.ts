@@ -1,13 +1,14 @@
-// Motor de relaciones entre variables diarias (tabla de hechos de /api/insights?section=facts). Lógica pura y sin
-// dependencias: la usan la página Relaciones y el servidor (para Claude).
+// Motor de relaciones entre variables diarias (tabla de hechos de /api/insights?section=facts). Lógica pura: la usan la página Relaciones y el servidor (para Claude).
 //
 // Para un objetivo y cada otra variable se mira el mismo día y el día anterior:
 // - Se emparejan solo los días con dato en los dos lados (un hueco es que falta, no un 0).
 // - Se quita el efecto «fin de semana / entre semana»: en la correlación, restando la media de cada tipo de día; en
 //   las medias de cada grupo, promediando cada tipo de día por separado y con el mismo peso en los dos grupos.
 // - Correlación de Spearman (por rangos: aguanta valores raros).
-// - Solo cuenta si se repite en las dos mitades del periodo con el mismo signo (si no, suele ser azar).
+// - Solo cuenta si se repite en las dos mitades del periodo con el mismo signo.
+// - Y si supera al azar: descontando las rachas de cada serie y corrigiendo por todas las que se han mirado (chance.ts).
 // Es correlación con tus propios datos, no prueba de causa.
+import { beatsChance, corrP, effectivePairs } from './chance.ts'
 
 export type Better = 'up' | 'down' | 'none'
 
@@ -101,6 +102,8 @@ export interface Relation {
   rho: number
   /** rho en la primera y la segunda mitad del periodo. */
   halves: [number | null, number | null]
+  /** Probabilidad de ver una relación así por azar, mirando solo esta. */
+  p: number
   /** Mismo signo y fuerza mínima en las dos mitades. */
   stable: boolean
   /** Cómo se parten los días para dar el efecto en unidades del objetivo. */
@@ -192,7 +195,7 @@ export function relate(days: readonly FactDay[], driver: string, target: string,
   // objetivo en bruto: ver effect().
   const eff = effect(ps)
   if (!eff) return null
-  return { driver, lag, n: ps.length, rho, halves: [h1, h2], stable, ...eff }
+  return { driver, lag, n: ps.length, rho, halves: [h1, h2], p: corrP(rho, effectivePairs(rx, ry)), stable, ...eff }
 }
 
 export type Strength = 'fuerte' | 'media' | 'débil'
@@ -202,33 +205,43 @@ export interface RelationsResult {
   target: string
   /** Días con dato del objetivo. */
   targetDays: number
-  /** Relaciones que se repiten en las dos mitades, de más a menos fuerte. */
+  /** Relaciones que se repiten en las dos mitades y superan al azar, de más a menos fuerte. */
   found: Relation[]
-  /** Cuántas se miraron y cuántas se descartaron por no repetirse, ser muy flojas o no tener un efecto claro en unidades. */
+  /** Cuántas se miraron y cuántas se descartaron por no repetirse, ser muy flojas, no tener un efecto claro en unidades o caber en el azar. */
   tested: number
   discarded: number
+}
+
+/** El efecto en unidades va en el sentido de rho: uno nulo o contrario no se enseña. */
+const agrees = (r: Relation) => Math.abs(r.diff) > 1e-9 && Math.sign(r.diff) === Math.sign(r.rho)
+
+/**
+ * De todas las relaciones miradas (`all`, con sus dos desfases), las que se pueden enseñar: se repiten, tienen un
+ * efecto en el mismo sentido y superan al azar contando cuántas se han mirado.
+ */
+export function credible(all: readonly Relation[]): Set<Relation> {
+  const real = beatsChance(all, (r) => r.p)
+  return new Set(all.filter((r) => real.has(r) && r.stable && Math.abs(r.rho) >= MIN_RHO && agrees(r)))
 }
 
 /**
  * Todo lo que se mueve con el objetivo. De cada factor se queda el desfase más fuerte (mismo día o día anterior).
  * No se cruza con variables de su misma familia (la puntuación de sueño con las horas de sueño no dice nada).
  */
-/** El efecto en unidades va en el sentido de rho: uno nulo o contrario no se enseña. */
-const agrees = (r: Relation) => Math.abs(r.diff) > 1e-9 && Math.sign(r.diff) === Math.sign(r.rho)
-
 export function relations(days: readonly FactDay[], vars: readonly FactVar[], target: string): RelationsResult {
   const t = vars.find((v) => v.key === target)
-  const found: Relation[] = []
-  let tested = 0
+  const byVar: Relation[][] = []
   for (const v of vars) {
     if (!t || v.key === target || v.group === t.group) continue
     const cands = ([0, 1] as const).map((lag) => relate(days, v.key, target, lag)).filter((r): r is Relation => r !== null)
-    if (!cands.length) continue
-    tested++
-    const ok = cands.filter((r) => r.stable && Math.abs(r.rho) >= MIN_RHO && agrees(r))
-    if (!ok.length) continue
-    found.push(ok.reduce((a, b) => (Math.abs(b.rho) > Math.abs(a.rho) ? b : a)))
+    if (cands.length) byVar.push(cands)
   }
+  const good = credible(byVar.flat())
+  const found = byVar
+    .map((cands) => cands.filter((r) => good.has(r)))
+    .filter((ok) => ok.length)
+    .map((ok) => ok.reduce((a, b) => (Math.abs(b.rho) > Math.abs(a.rho) ? b : a)))
+  const tested = byVar.length
   found.sort((a, b) => Math.abs(b.rho) - Math.abs(a.rho))
   return { target, targetDays: days.filter((d) => d.v[target] !== null && d.v[target] !== undefined).length, found, tested, discarded: tested - found.length }
 }

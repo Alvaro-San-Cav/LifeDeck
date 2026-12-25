@@ -314,11 +314,11 @@ export function planSleepUpsert(existing: readonly ExistingSleepRow[], rows: rea
 
 /**
  * Rango de la sync de sueño: 60 días la primera vez (o si `backfillDone` es false porque cambió
- * SLEEP_PARSER_VERSION); luego desde la última sync - 2 días. Hasta mañana.
+ * SLEEP_PARSER_VERSION o la última sync no respondió entera); luego desde la última sync - `overlapDays`. Hasta mañana.
  */
-export function sleepRange(backfillDone: boolean, lastSyncAt: string | null, now: number): { start: string; end: string } {
+export function sleepRange(backfillDone: boolean, lastSyncAt: string | null, now: number, overlapDays = 7): { start: string; end: string } {
   const end = isoDate(now + DAY_MS)
   if (!backfillDone || !lastSyncAt) return { start: isoDate(now - SLEEP_BACKFILL_DAYS * DAY_MS), end }
-  const from = Math.min(Date.parse(lastSyncAt), now) - 2 * DAY_MS
+  const from = Math.min(Date.parse(lastSyncAt), now) - overlapDays * DAY_MS
   return { start: isoDate(Number.isNaN(from) ? now - 7 * DAY_MS : from), end }
 }

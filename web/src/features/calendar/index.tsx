@@ -61,15 +61,15 @@ const ADD_OPTIONS: readonly { value: AddKind; label: string }[] = [
 ]
 
 /** % de hábitos hechos por día (de Progreso), solo hasta hoy. */
-function useHabitDays(from: ISODate, to: ISODate, today: ISODate): Map<ISODate, { done: number; scheduled: number }> {
+function useHabitDays(from: ISODate, to: ISODate, today: ISODate): Map<ISODate, { done: number; scheduled: number; pending: boolean }> {
   const last = to < today ? to : today
   const habits = useProgressHabits()
   const logs = useProgressLogs(from, last)
   return useMemo(() => {
-    const m = new Map<ISODate, { done: number; scheduled: number }>()
+    const m = new Map<ISODate, { done: number; scheduled: number; pending: boolean }>()
     if (!habits.data || !logs.data || from > last) return m
     const idx = buildLogIndex(logs.data)
-    for (const d of dailyTotals(habits.data, idx, from, last)) m.set(d.date, { done: d.done, scheduled: d.scheduled })
+    for (const d of dailyTotals(habits.data, idx, from, last)) m.set(d.date, { done: d.done, scheduled: d.scheduled, pending: d.pending })
     return m
   }, [habits.data, logs.data, from, last])
 }
@@ -155,7 +155,7 @@ export function CalendarPage() {
     [tasks, connected, upcoming.data, contacts, today],
   )
   const monthPrefix = `${cursor.y}-${String(cursor.m + 1).padStart(2, '0')}`
-  const perfect = [...habitDays].filter(([d, r]) => d.startsWith(monthPrefix) && r.scheduled > 0 && r.done === r.scheduled).length
+  const perfect = [...habitDays].filter(([d, r]) => d.startsWith(monthPrefix) && r.scheduled > 0 && !r.pending && r.done === r.scheduled).length
 
   function move(delta: number) {
     setSlide(delta > 0 ? 'l' : 'r')
@@ -315,7 +315,8 @@ export function CalendarPage() {
                     const openTasks = (gridTasks.get(d) ?? []).filter((t) => !t.done_at).length
                     const hasDate = gridDates.has(d)
                     const h = habitDays.get(d)
-                    const ratio = h && h.scheduled ? h.done / h.scheduled : null
+                    // Hoy, con hábitos aún por hacer, no hay porcentaje: con 1 hecho de 5 saldría «100 %».
+                    const ratio = h && h.scheduled && !h.pending ? h.done / h.scheduled : null
                     return (
                       <button
                         key={d}

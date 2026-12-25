@@ -79,12 +79,12 @@ export const FACTS_ABOUT =
 export const RELATIONS_ABOUT =
   '`section=relations&target=<variable>`: qué variables se mueven con el objetivo, el mismo día (lag 0) o el anterior (lag 1). ' +
   'Spearman quitando el efecto fin de semana, solo días con dato en los dos lados, y solo las que se repiten con el mismo ' +
-  'signo en las dos mitades del periodo. `low`/`high` dan la media del objetivo, quitado el efecto fin de semana, con el factor ' +
+  'signo en las dos mitades del periodo y superan al azar corrigiendo por todas las miradas (`p` es la de cada una por separado, sin corregir). `low`/`high` dan la media del objetivo, quitado el efecto fin de semana, con el factor ' +
   'bajo y alto; no salen las relaciones cuyo efecto en unidades es nulo o contrario al signo de rho. No entra el día de hoy ' +
   '(va a medias). Es correlación, no causa.'
 export const CHANGES_ABOUT =
   '`section=changes[&to=YYYY-MM-DD]`: qué se ha movido en los 7 días que acaban en `to` (por defecto ayer) frente a los 28 ' +
-  'anteriores. `d` = cambio en desviaciones típicas del día a día (0,5 se nota, 1 es grande); `signals` = varias a la vez ' +
+  'anteriores. `d` = cambio en desviaciones típicas del día a día (0,5 se nota, 1 es grande); solo salen los que superan el vaivén normal corrigiendo por todas las variables miradas; `signals` = varias a la vez ' +
   '(p. ej. pulso alto y VFC baja); `explanations` = factores que también cambiaron y tienen una relación repetida con el ' +
   'objetivo en ese sentido. Pistas, no causas.'
 /** Días por defecto de la tabla de hechos. */

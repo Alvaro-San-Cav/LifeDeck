@@ -1,6 +1,8 @@
 import { DEFAULT_COLOR, encodeIconField, resolveVisual, type ColorKey, type IconKey } from '../../lib/iconCatalog'
 import type { Goal, ISODate } from '../../types/db'
 import { reachesTarget, type GoalPatch, type NewGoal } from './api'
+import { isWeightGoal } from '../training/body'
+import { sourceDef } from './auto'
 import { categoryOf, type CategoryKey } from './category'
 import { parseNum, toInput } from './format'
 
@@ -25,7 +27,7 @@ export const emptyForm: GoalFormValues = {
   color: DEFAULT_COLOR,
   target: '',
   unit: '',
-  start: '0',
+  start: '',
   deadline: '',
   note: '',
   category: null,
@@ -67,6 +69,7 @@ export function endOfYear(today: ISODate): ISODate {
 export type ValidGoal = Required<Omit<NewGoal, 'note' | 'category' | 'auto'>> & { note?: string; category?: CategoryKey; auto?: string }
 
 export const NOTE_MAX = 1000
+export const START_NEEDED = 'Indica en «Valor inicial» tu valor de ahora'
 
 /**
  * Patch de edición: borra la nota vacía y solo envía la categoría si cambia. «Completada» solo se
@@ -106,6 +109,10 @@ export function validateForm(v: GoalFormValues): { ok: true; goal: ValidGoal } |
   if (title.length > 120) return { ok: false, error: 'Título demasiado largo' }
   const target = parseNum(v.target)
   if (!Number.isFinite(target)) return { ok: false, error: 'Indica un objetivo numérico' }
+  // En las de peso el inicio decide si es bajar o subir: con 0, «bajar a 75 kg» salía conseguida al primer pesaje.
+  if (v.start.trim() === '' && (sourceDef(v.auto)?.mode === 'level' || isWeightGoal(title, v.unit))) {
+    return { ok: false, error: START_NEEDED }
+  }
   const start = v.start.trim() === '' ? 0 : parseNum(v.start)
   if (!Number.isFinite(start)) return { ok: false, error: 'Valor inicial no válido' }
   if (target === start) return { ok: false, error: 'El objetivo debe ser distinto del valor inicial' }

@@ -9,6 +9,8 @@ interface Q {
   eq(c: string, v: unknown): Q
   gte(c: string, v: string): Q
   order(c: string, o: { ascending: boolean }): Q
+  lt(c: string, v: string): Q
+  range(a: number, b: number): Q
   limit(n: number): Q
   then(ok: (r: unknown) => unknown, ko?: (e: unknown) => unknown): Promise<unknown>
 }
@@ -23,6 +25,7 @@ vi.mock('../../lib/supabase', () => ({
       let rows = [...h.rows]
       let failed = false
       let max = Infinity
+      let lo = 0
       const order: [string, boolean][] = []
       const q: Q = {
         select: () => q,
@@ -33,6 +36,15 @@ vi.mock('../../lib/supabase', () => ({
         },
         gte: (c, v) => {
           rows = rows.filter((r) => Date.parse(String(r[c])) >= Date.parse(v))
+          return q
+        },
+        lt: (c, v) => {
+          rows = rows.filter((r) => Date.parse(String(r[c])) < Date.parse(v))
+          return q
+        },
+        range: (a, b) => {
+          lo = a
+          max = b - a + 1
           return q
         },
         order: (c, o) => {
@@ -51,7 +63,7 @@ vi.mock('../../lib/supabase', () => ({
             }
             return 0
           })
-          const res = failed ? { data: null, error: new Error('boom') } : { data: sorted.slice(0, max), error: null }
+          const res = failed ? { data: null, error: new Error('boom') } : { data: sorted.slice(lo, lo + max), error: null }
           return Promise.resolve(res).then(ok, ko)
         },
       }
@@ -87,6 +99,11 @@ describe('fetchIntake', () => {
     expect(logs.every((l) => typeof l.amount === 'number')).toBe(true)
     expect(daysWithout(logs, 'alcohol', TODAY)).toBe(98)
     expect(lastTaken(logs, 'nicotine', Date.parse(at(2026, 11, 26, 10)))).toBe(Date.parse(at(2026, 7, 1, 9)))
+  })
+
+  it('los suplementos vienen desde la primera toma: ni la racha ni el «antes» dependen de la ventana', async () => {
+    h.rows = [row('s2', 'supplement', at(2026, 11, 26, 9)), row('s1', 'supplement', at(2026, 5, 1, 9)), row('c-old', 'caffeine', at(2026, 5, 1, 9))]
+    expect((await fetchIntake(TODAY)).map((l) => l.id)).toEqual(['s2', 's1'])
   })
 
   it('si la última toma ya está en la ventana no se duplica', async () => {

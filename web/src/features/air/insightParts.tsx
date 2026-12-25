@@ -23,8 +23,9 @@ export function SleepRoomPanel({ splits, clean, excluded }: { splits: Split[]; c
               <p className="text-text">
                 {s.factor}: <span className="text-muted">{s.a.label}</span> ({s.a.n}) frente a <span className="text-muted">{s.b.label}</span> ({s.b.n})
               </p>
+              {!s.clear.length && <p className="text-[12px] text-muted">Sin diferencia clara: lo que hay cabe en el vaivén normal de una noche a otra.</p>}
               <dl className="grid grid-cols-3 gap-x-3 gap-y-0.5 text-[12px]">
-                {METRICS.map((m) => {
+                {METRICS.filter((m) => s.clear.includes(m.key)).map((m) => {
                   const d = s.diff[m.key]
                   if (d === null) return null
                   const good = d * m.better > 0
@@ -44,7 +45,7 @@ export function SleepRoomPanel({ splits, clean, excluded }: { splits: Split[]; c
           ))
         )}
         <p className="text-[11px] text-subtle">
-          Diferencia del primer grupo frente al segundo. Fuera quedan las noches con{' '}
+          Diferencia del primer grupo frente al segundo, solo si difícilmente es casualidad. Fuera quedan las noches con{' '}
           {ex.length ? ex.map(([c, n]) => `${CONFOUNDER_LABEL[c]} (${n})`).join(', ') : 'alcohol, café tarde u ordenador hasta tarde (ninguna por ahora)'}, para
           no echarle al aire la culpa de otra cosa. Es una comparación, no prueba causa.
         </p>
@@ -66,6 +67,10 @@ export function IdealTempPanel({ bins, best, nights }: { bins: TempBin[]; best: 
             </span>{' '}
             (puntuación media {Math.round(best.score!)} en {best.n} noches).
           </p>
+        ) : bins.length > 0 && bins.every((b) => b.score === null) ? (
+          <p className="text-muted">No se puede calcular: hace falta la puntuación de sueño de Garmin y no está llegando.</p>
+        ) : nights >= 8 && bins.filter((b) => b.n >= 3 && b.score !== null).length >= 2 ? (
+          <p className="text-muted">Ninguna temperatura destaca con claridad en tus {nights} noches limpias.</p>
         ) : (
           <p className="text-muted">Hacen falta 8 noches limpias y al menos dos franjas de 1 °C con 3 noches cada una (llevas {nights}).</p>
         )}

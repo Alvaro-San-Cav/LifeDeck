@@ -746,6 +746,12 @@ describe('tabla de hechos y relaciones', () => {
     expect(dayOf(body, '2026-11-22').v).toMatchObject({ train_min: 60, train_km: 10 })
     expect(dayOf(body, '2026-11-26').v.train_min).toBe(0)
     expect(dayOf(body, '2026-11-21').weekend).toBe(true)
+    // Con Garmin conectado, después de la última sync no se sabe si entrenaste: falta el dato, no es un 0.
+    const garmin = makeStore({ ...tables, garmin_accounts: [{ last_sync_at: '2026-11-24T09:00:00Z' }] }).store
+    const g = await read(await run('section=facts&days=7', garmin))
+    expect(dayOf(g, '2026-11-24').v.train_min).toBe(0)
+    expect(dayOf(g, '2026-11-25').v.train_min).toBeNull()
+    expect(dayOf(g, '2026-11-26').v.train_km).toBeNull()
     expect(body.counts.sleep_hours).toBe(1)
     // Sin fila de Garmin, la intensidad falta (antes salía 0 todos los días).
     expect(dayOf(body, '2026-11-25').v.intensity_min).toBeNull()

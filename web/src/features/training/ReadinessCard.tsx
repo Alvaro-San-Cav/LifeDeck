@@ -98,6 +98,9 @@ export function ReadinessCard({ rows, date, workouts }: { rows: readonly GarminD
           </li>
         ))}
       </ul>
+      {r.missing.length > 0 && (
+        <p className="text-[11px] text-subtle">Orientativo: hoy Garmin no ha mandado {r.missing.join(' ni ')}.</p>
+      )}
     </div>
   )
 }

@@ -55,6 +55,12 @@ describe('weekSummary', () => {
     // Las paradas siguen siendo las de cada día (lo que enseña la pestaña Día).
     expect(w.stays).toBe(3)
   })
+  it('de noche sin señal: las horas en casa entre el último punto y el primero cuentan, repartidas por días', () => {
+    const at = (d: string, from: number) => [0, 2, 4, 6, 8, 10].map((m) => pt(startMs(d) + (from + m) * MIN, 40.4))
+    const w = weekSummary([...at('2026-11-16', 22 * 60), ...at('2026-11-17', 7 * 60 + 50)], [casa, gym], '2026-11-16')
+    expect(w.places).toEqual([{ place: casa, ms: 10 * 60 * MIN, visits: 1, days: 2 }])
+    expect(w.days.map((d) => (d.top?.ms ?? 0) / MIN)).toEqual([120, 480, 0, 0, 0, 0, 0])
+  })
   it('volver al mismo sitio otro día sí es otra visita', () => {
     // Lunes acabas en el gym (no parado en casa); el martes empiezas en casa.
     const w = weekSummary([...day('2026-11-16'), ...day('2026-11-17')], [casa, gym], '2026-11-16')

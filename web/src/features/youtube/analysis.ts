@@ -4,7 +4,8 @@
 //   min(duración del vídeo, tiempo hasta el siguiente vídeo, 3 h)
 // y, sin duración conocida, min(tiempo hasta el siguiente, 8 min). Es una cota razonable, no una medida.
 // Shorts: la API no los marca; se aproxima con duración ≤ 3 min (límite actual de los Shorts).
-import { asleepMin } from '../sleep/regularity'
+import { clearDiff, type ClearDiff } from '../sleep/nightGroups'
+import { asleepMin, efficiencyOf } from '../sleep/regularity'
 import { circularDiff, circularMeanMinutes, minutesOfDay, parseHHMM } from '../sleep/compute'
 import type { SleepLog } from '../sleep/types'
 import type { Watch } from './takeout'
@@ -240,7 +241,7 @@ export function analyze(est: readonly Est[], today: string, days: number): Analy
 
 // ---------- Relación con el sueño ----------
 
-export interface SleepLink {
+export interface SleepLink extends ClearDiff {
   /** Noches con ≥ LATE_MIN_S de YouTube desde 30 min antes de tu hora objetivo de acostarte. */
   withN: number
   withoutN: number
@@ -275,15 +276,16 @@ export function sleepLink(est: readonly Est[], logs: readonly SleepLog[], target
   const withoutB: number[] = []
   const withA: number[] = []
   const withoutA: number[] = []
+  const eff = efficiencyOf(logs)
   for (const l of logs) {
     if (l.date <= first || l.date > last || !l.bed_at) continue
     const late = lateSecondsFor(est, l.date, targetBed) >= LATE_MIN_S
     ;(late ? withB : withoutB).push(minutesOfDay(l.bed_at))
-    const a = asleepMin(l)
+    const a = asleepMin(l, eff)
     if (a !== null) (late ? withA : withoutA).push(a)
   }
   if (withB.length < MIN_GROUP || withoutB.length < MIN_GROUP) {
-    return { withN: withB.length, withoutN: withoutB.length, bedLater: null, asleepLess: null }
+    return { withN: withB.length, withoutN: withoutB.length, bedLater: null, asleepLess: null, bedClear: false, sleepClear: false }
   }
   const mb = circularMeanMinutes(withB)
   const mo = circularMeanMinutes(withoutB)
@@ -293,6 +295,7 @@ export function sleepLink(est: readonly Est[], logs: readonly SleepLog[], target
     withoutN: withoutB.length,
     bedLater: mb !== null && mo !== null ? Math.round(circularDiff(mb, mo)) : null,
     asleepLess: withA.length >= MIN_GROUP && withoutA.length >= MIN_GROUP ? Math.round(mean(withoutA) - mean(withA)) : null,
+    ...clearDiff({ a: withB, b: withoutB }, { a: withA, b: withoutA }),
   }
 }
 

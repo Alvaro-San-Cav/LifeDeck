@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 interface Q {
   select(): Q
   gte(c: string, v: string): Q
+  in(c: string, v: string[]): Q
   lt(c: string, v: string): Q
   order(c: string, o: { ascending: boolean }): Q
   limit(n: number): Q
@@ -30,6 +31,10 @@ vi.mock('../../lib/supabase', () => ({
         select: () => q,
         gte: (c, v) => {
           rows = rows.filter((r) => Date.parse(String(r[c])) >= Date.parse(v))
+          return q
+        },
+        in: (c, v) => {
+          rows = rows.filter((r) => v.includes(String(r[c])))
           return q
         },
         lt: (c, v) => {
@@ -68,6 +73,7 @@ vi.mock('../../lib/supabase', () => ({
 }))
 
 const { fetchPcSessions, fetchPcSessionsRange } = await import('./api')
+const { byDay } = await import('./logic')
 
 const TODAY = '2026-11-26'
 const MIN = 60_000
@@ -116,6 +122,17 @@ describe('fetchPcSessions', () => {
     expect((await fetchPcSessions(TODAY, 7)).map((s) => s.start)).toEqual([at(10, 20)])
     expect((await fetchPcSessions(TODAY)).map((s) => s.start)).toEqual([at(9, 20), at(10, 20)])
     expect((await fetchPcSessions(TODAY, 90)).map((s) => s.start)).toEqual([at(8, 1), at(9, 20), at(10, 20)])
+  })
+
+  it('si ya se medía antes de la ventana, lo marca con un tramo sin duración: los días sin uso son ceros de verdad', async () => {
+    const at = (m: number, d: number) => new Date(2026, m, d, 10).getTime()
+    h.rows = [row('on', at(7, 1), at(7, 1) + MIN), row('active', at(8, 1), at(8, 1) + 10 * MIN), row('active', at(8, 2), at(8, 2) + 10 * MIN), row('active', at(10, 24), at(10, 24) + 60 * MIN)]
+    const list = await fetchPcSessions(TODAY, 7)
+    expect(list).toEqual([
+      { kind: 'active', start: at(8, 1), end: at(8, 1) },
+      { kind: 'active', start: at(10, 24), end: at(10, 24) + 60 * MIN },
+    ])
+    expect(byDay(list, TODAY, 7).every((d) => d.measured)).toBe(true)
   })
 })
 

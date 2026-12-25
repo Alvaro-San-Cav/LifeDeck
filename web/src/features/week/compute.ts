@@ -3,7 +3,7 @@
 // la comparación sea justa aunque la semana natural esté a medias.
 import type { FinanceEntry, ISODate, JournalEntry, Workout } from '../../types/db'
 import { addDays } from '../../lib/dates.ts'
-import { asleepMin } from '../sleep/regularity.ts'
+import { asleepMin, efficiencyOf } from '../sleep/regularity.ts'
 import { circularDiff, circularMeanMinutes, minutesOfDay } from '../sleep/compute.ts'
 import type { SleepLog } from '../sleep/types'
 import { completionBetween, buildLogIndex, dayState, type StatHabit, type StatLog } from '../progress/compute.ts'
@@ -115,7 +115,8 @@ const signed = (f: (v: number) => string) => (d: number) => `${d >= 0 ? '+' : '�
 function measure(key: MetricKey, d: WeekData, w: Win): number | null {
   switch (key) {
     case 'sleep': {
-      const xs = d.sleep.filter((l) => inWin(l.date, w)).map(asleepMin).filter((x): x is number => x !== null)
+      const eff = efficiencyOf(d.sleep)
+      const xs = d.sleep.filter((l) => inWin(l.date, w)).map((l) => asleepMin(l, eff)).filter((x): x is number => x !== null)
       return xs.length >= 2 ? mean(xs) : null
     }
     case 'bed': {
@@ -207,6 +208,7 @@ export interface DayRow {
 /** Una fila por día de la ventana actual (de más antiguo a más reciente). */
 export function days(d: WeekData, end: ISODate): DayRow[] {
   const idx = buildLogIndex(d.logs)
+  const eff = efficiencyOf(d.sleep)
   return Array.from({ length: 7 }, (_, i) => {
     const date = addDays(end, i - 6)
     const w = { from: date, to: date }
@@ -216,7 +218,7 @@ export function days(d: WeekData, end: ISODate): DayRow[] {
     const h = d.habits.length && !open ? completionBetween(d.habits, idx, date, date, d.today).rate : null
     return {
       date,
-      sleepMin: log ? asleepMin(log) : null,
+      sleepMin: log ? asleepMin(log, eff) : null,
       trainMin: measure('trainMin', d, w) ?? 0,
       habitsRate: h,
       mood: d.journal.find((j) => j.date === date)?.mood ?? null,

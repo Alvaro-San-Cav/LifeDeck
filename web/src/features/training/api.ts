@@ -376,7 +376,7 @@ export function garminErrorText(e: unknown): string {
 
 // Salud diaria de Garmin (pasos, pulso, estrés, HRV) de los últimos `days` días.
 const COLS =
-  'date, steps, step_goal, distance_m, rhr, rhr_7d, stress_avg, intensity_moderate, intensity_vigorous, floors, kcal_active, hrv_night, hrv_week, hrv_status'
+  'date, steps, step_goal, distance_m, rhr, rhr_7d, stress_avg, intensity_moderate, intensity_vigorous, floors, kcal_active, kcal_total, hrv_night, hrv_week, hrv_status'
 
 export function useGarminDaily(today: string, days = 60) {
   const from = addDays(today, -(days - 1))

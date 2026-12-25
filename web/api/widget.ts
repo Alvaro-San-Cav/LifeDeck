@@ -106,7 +106,7 @@ async function loadToday(db: SupabaseClient, userId: string, today: string, tz: 
       let c = last.data as { lat: number; lon: number } | null
       let place: string | null = null
       if (!c) {
-        const home = await db.from('places').select('lat, lon, name').eq('user_id', userId).eq('kind', 'casa').order('created_at').limit(1).maybeSingle()
+        const home = await db.from('places').select('lat, lon, name').eq('user_id', userId).eq('kind', 'casa').is('contact_id', null).order('created_at').limit(1).maybeSingle()
         c = home.data as { lat: number; lon: number } | null
         place = (home.data as { name?: string } | null)?.name ?? null
       }

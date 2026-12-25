@@ -129,6 +129,8 @@ describe('alcohol estimado', () => {
     const logs = [log('alcohol', 13, day + 20 * H)]
     expect(soberAt(logs, day + 20 * H, body)! / H).toBeCloseTo((day + 20 * H) / H + 0.239 / 0.15, 1)
     expect(soberAt(logs, day + 23 * H, body)).toBeNull()
+    // Quien lo elimina despacio tarda más: el rango se abre y puede quedar algo cuando la media ya dice cero.
+    expect(soberAt(logs, day + 20 * H, body, 0.1)!).toBeGreaterThan(soberAt(logs, day + 20 * H, body, 0.2)!)
   })
 })
 

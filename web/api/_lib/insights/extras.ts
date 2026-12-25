@@ -224,7 +224,7 @@ export async function extrasFor({ store, userId, period, allowSensitive }: Extra
       readiness: readinessWithPlan(readiness(daily, today, { minutes, garminScore: night?.garmin?.score ?? null, targetHours: settings.target_hours }, { acute: load.acute, ratio: load.ratio }), workouts, today, load),
       rhr_check: rhrCheck(daily, today),
       intensity_week_min: intensityWeek(daily, today),
-      vdot: vdot ? { vdot: vdot.vdot, from: vdot.effort, race_predictions: predictions(vdot.vdot) } : null,
+      vdot: vdot ? { vdot: vdot.vdot, from: vdot.effort, only_easy_runs: !vdot.solid, longest_run_km: vdot.longestKm, race_predictions: vdot.solid ? predictions(vdot.vdot, vdot.longestKm) : [] } : null,
       personal_bests_365d: personalBests(workouts),
     }
   })

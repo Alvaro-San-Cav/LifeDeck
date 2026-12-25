@@ -78,7 +78,7 @@ describe('cambios frente a tu base', () => {
   })
 
   it('señales: `from` solo lleva las variables que se han movido en el sentido de la señal', () => {
-    const c = (key: string, d: number) => ({ key, n: 7, nBase: 28, recent: 0, base: 0, diff: d, pct: null, d, level: 'fuerte' as const, tone: 'neutral' as const, streak: 0 })
+    const c = (key: string, d: number) => ({ key, n: 7, nBase: 28, recent: 0, base: 0, diff: d, pct: null, d, p: 0.001, level: 'fuerte' as const, tone: 'neutral' as const, streak: 0 })
     const from = (cs: ReturnType<typeof c>[]) => Object.fromEntries(signals(cs).map((s) => [s.key, s.from]))
     // Carga por minutos de intensidad (el entreno no ha cambiado).
     expect(from([c('rhr', 1), c('hrv', -1), c('intensity_min', 1)]).strain).toEqual(['rhr', 'hrv', 'intensity_min'])
@@ -136,7 +136,7 @@ describe('textos del informe', () => {
     ])
   })
   it('push semanal', () => {
-    const c = { key: 'steps', n: 7, nBase: 28, recent: 11000, base: 9000, diff: 2000, pct: 0.22, d: 1.2, level: 'fuerte' as const, tone: 'good' as const, streak: 3 }
+    const c = { key: 'steps', n: 7, nBase: 28, recent: 11000, base: 9000, diff: 2000, pct: 0.22, d: 1.2, p: 0.001, level: 'fuerte' as const, tone: 'good' as const, streak: 3 }
     expect(changeChip(v('steps'), c)).toBe('Pasos 11.000 (+2.000)')
     expect(reportText([c], VARS, [])).toEqual({ title: 'Tu semana: 1 cambio', body: 'Pasos 11.000 (+2.000)' })
     expect(reportText([c], VARS, ['Tu cuerpo va forzado']).title).toBe('Tu semana: tu cuerpo va forzado')

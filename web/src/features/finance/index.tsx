@@ -6,7 +6,7 @@ import { Column, Columns, EmptyState, IconButton, Page, Segmented, cx } from '..
 import { todayLocal } from '../../lib/dates'
 import { isSupabaseConfigured } from '../../lib/supabase'
 import type { FinanceEntry } from '../../types/db'
-import { useFinanceCategories, useFinanceEntries, useFinanceHistory, useFinanceMonth, useFinanceSnapshots } from './api'
+import { useFinanceCategories, useFinanceEntries, useFinanceHistory, useFinanceMonth, useFinanceSnapshots, usePastMonths } from './api'
 import { EntrySheet } from './EntrySheet'
 import { avgClosedSpend, fiscalMonth, historyPoints, monthOf, monthPace, pendingTotals, pickSnapshot, readSummary } from './logic'
 import { HistoryCard } from './History'
@@ -71,6 +71,7 @@ export function FinancePage() {
   const viewing = viewMonth && viewMonth !== current ? viewMonth : null
   const loaded = viewing ? (snapshots.data ?? []).find((x) => x.month === viewing) : undefined
   const past = useFinanceMonth(viewing && !loaded ? viewing : null)
+  const pastSpend = usePastMonths(fiscal).data
   const shown = viewing ? (loaded ?? past.data ?? null) : snapshot
 
   if (!isSupabaseConfigured) {
@@ -86,7 +87,7 @@ export function FinancePage() {
   const avgSpend = avgClosedSpend(points.filter((x) => x.month < fiscal))
   const pace =
     snapshot && snapshot.month === fiscal
-      ? monthPace(readSummary(snapshot.data), fiscal, today, pendingTotals(list, fiscal, fiscal).gastos)
+      ? monthPace(readSummary(snapshot.data), fiscal, today, pendingTotals(list, fiscal, fiscal).gastos, pastSpend)
       : null
 
   return (

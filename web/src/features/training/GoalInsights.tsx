@@ -6,7 +6,7 @@ import { cx } from '../../components/ui'
 import { useEffectiveProfile, useWorkouts } from './api'
 import { isWeightGoal, raceAdvice, raceDistance, raceTargetSeconds, weightAdvice } from './body'
 import { formatSigned } from './logic'
-import { currentVdot, formatTime } from './performance'
+import { LONG_RUN_KM, currentVdot, formatTime } from './performance'
 import { bmiLabel } from './vo2'
 
 const fmt = (v: number, d = 1) => v.toLocaleString('es-ES', { minimumFractionDigits: d, maximumFractionDigits: d })
@@ -96,13 +96,23 @@ export function GoalInsights({
       </Box>
     )
   }
+  if (!v.solid) {
+    return (
+      <Box>
+        <p>En los últimos 90 días solo tienes rodajes suaves: con ellos no se sabe si {formatTime(sec)} es realista. Corre 3 km o más a tope y te lo digo.</p>
+      </Box>
+    )
+  }
+  const needKm = race.meters > 40_000 ? LONG_RUN_KM.marathon : race.meters > 20_000 ? LONG_RUN_KM.half : 0
   const weeksLeft = dl && dl > today ? Math.floor(daysBetween(today, dl) / 7) : null
   const r = raceAdvice(race.meters, sec, v.vdot, weeksLeft)
   const tone = r.verdict === 'done' || r.verdict === 'ok' ? 'ok' : r.verdict === 'tight' ? 'warn' : 'bad'
   return (
     <Box tone={tone}>
       <p>
-        Hoy harías {race.label.toLowerCase()} en ~{formatTime(r.predicted)} (VDOT {fmt(r.currentVdot)}). Para {formatTime(sec)} necesitas VDOT {fmt(r.neededVdot)}.
+        {v.longestKm < needKm
+          ? `Por ritmo te daría para ${race.label.toLowerCase()} en ~${formatTime(r.predicted)}, pero tu tirada más larga es de ${fmt(v.longestKm)} km: sin llegar a ${needKm} km no cuentes con ese tiempo.`
+          : `Hoy harías ${race.label.toLowerCase()} en ~${formatTime(r.predicted)} (VDOT ${fmt(r.currentVdot)}).`} Para {formatTime(sec)} necesitas VDOT {fmt(r.neededVdot)}.
       </p>
       <p className="text-muted">
         {r.verdict === 'done'

@@ -16,6 +16,24 @@ describe('GoalForm', () => {
     expect(screen.getByText('Toma tu último dato de peso.')).toBeInTheDocument()
   })
 
+  it('una meta de peso pide el valor inicial: con 0, «bajar a 75» saldría conseguida', () => {
+    const onSubmit = vi.fn()
+    render(<GoalForm initial={{ ...emptyForm, title: 'Bajar a 75 kg', target: '75', unit: 'kg' }} submitLabel="Crear meta" onSubmit={onSubmit} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Crear meta' }))
+    expect(onSubmit).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert')).toHaveTextContent('Valor inicial')
+    fireEvent.change(screen.getByLabelText(/^Valor inicial/), { target: { value: '82' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Crear meta' }))
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ start_value: 82 }))
+  })
+
+  it('en las demás, sin valor inicial se parte de 0', () => {
+    const onSubmit = vi.fn()
+    render(<GoalForm initial={{ ...emptyForm, title: 'Leer libros', target: '12', unit: 'libros' }} submitLabel="Crear meta" onSubmit={onSubmit} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Crear meta' }))
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ start_value: 0 }))
+  })
+
   it('la categoría es un grupo de radios', () => {
     render(<GoalForm initial={emptyForm} submitLabel="Crear meta" onSubmit={vi.fn()} />)
     expect(screen.getByRole('radio', { name: 'Ninguna' })).toHaveAttribute('aria-checked', 'true')

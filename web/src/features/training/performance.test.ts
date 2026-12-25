@@ -88,6 +88,21 @@ describe('récords', () => {
   })
 })
 
+describe('marcas creíbles', () => {
+  it('de un rodaje suave no sale una marca', () => {
+    const fast = w('2026-06-01', { avg_hr: 180, max_hr: 199 })
+    const easy = w('2026-11-09', { avg_hr: 143, distance_km: 7.4, duration_min: 57 })
+    expect(currentVdot([fast, easy], '2026-11-14')).toMatchObject({ solid: false, longestKm: 7.4 })
+    const hard = w('2026-11-15', { avg_hr: 172, distance_km: 10, duration_min: 54 })
+    expect(currentVdot([fast, easy, hard], '2026-11-16')).toMatchObject({ solid: true, longestKm: 10 })
+  })
+  it('media y maratón, solo con fondo', () => {
+    expect(predictions(38, 10).map((p) => p.key)).toEqual(['5k', '10k'])
+    expect(predictions(38, 16).map((p) => p.key)).toEqual(['5k', '10k', 'half'])
+    expect(predictions(38, 28)).toHaveLength(4)
+  })
+})
+
 describe('VO2max y eficiencia', () => {
   it('serie de VO2max por día', () => {
     expect(vo2maxSeries([w('2026-11-02', {}, { m: { vo2max: 51 } }), w('2026-11-01', {}, { m: { vo2max: 50 } }), w('2026-11-03')])).toEqual([
@@ -126,6 +141,18 @@ describe('carga', () => {
     expect(sessionLoad(w('2026-11-01', {}, { m: { load: 80 } }))).toBe(80)
     expect(sessionLoad(w('2026-11-01', {}, { zones: [600, 1200, 600, 0, 0] }))).toBe(10 + 40 + 30)
     expect(sessionLoad(w('2026-11-01'))).toBeNull()
+  })
+
+  it('al volver de un parón no compara con semanas vacías; a las 3 semanas, sí', () => {
+    const s = (d: string) => w(d, {}, { m: { load: 100 } })
+    const before = ['2026-06-20', '2026-06-25', '2026-06-30'].map(s)
+    const back = ['2026-11-01', '2026-11-03', '2026-11-05', '2026-11-08', '2026-11-10', '2026-11-12'].map(s)
+    const early = loadStatus([...before, ...back], '2026-11-12')
+    expect(early).toMatchObject({ ratio: null, band: null, comeback: { gapDays: 124, since: '2026-11-01' } })
+    expect(early.byKind.run).toMatchObject({ ratio: null })
+    const later = loadStatus([...before, ...back, ...['2026-11-15', '2026-11-17', '2026-11-19', '2026-11-22'].map(s)], '2026-11-23')
+    expect(later.comeback).toBeNull()
+    expect(later.band).not.toBe('danger')
   })
 
   it('ratio agudo:crónico y bandas', () => {

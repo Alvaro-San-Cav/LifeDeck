@@ -95,7 +95,7 @@ export function buildDay(date: string, src: DaySources, now?: number): DayInput 
       continue
     }
     const place = placeFor(s, src.places)
-    if (place?.kind === 'casa') home.push({ from: s.from, to: s.to })
+    if (place?.kind === 'casa' && !place.contact_id) home.push({ from: s.from, to: s.to })
     else out.push({ from: s.from, to: s.to, label: place?.name ?? 'Sitio sin guardar', work: place?.kind === 'trabajo' })
   }
 

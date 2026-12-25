@@ -117,15 +117,20 @@ function SleepPanel({ a, link, targetBed }: { a: Analysis; link: SleepLink | nul
           ? `${fmtSeconds(a.lateNight.seconds)} de madrugada (00:00–06:00) en ${a.lateNight.nights} ${a.lateNight.nights === 1 ? 'noche' : 'noches'}.`
           : 'Nada de madrugada (00:00–06:00) en este periodo.'}
       </p>
-      {link && link.bedLater !== null ? (
-        <p className={cx('text-[14px]', link.bedLater > 15 ? 'text-warning' : 'text-text')}>
+      {link && link.bedLater !== null && !link.bedClear && !link.sleepClear ? (
+        <p className="text-[14px] text-text">
+          Con más de {LATE_MIN_S / 60} min de YouTube desde las {hhmm(parseHHMM(targetBed) - 30)} ({link.withN} noches) no te acuestas ni duermes distinto de forma clara
+          que el resto ({link.withoutN}).
+        </p>
+      ) : link && link.bedLater !== null ? (
+        <p className={cx('text-[14px]', link.bedClear && link.bedLater > 15 ? 'text-warning' : 'text-text')}>
           Las noches con más de {LATE_MIN_S / 60} min de YouTube desde las {hhmm(parseHHMM(targetBed) - 30)} ({link.withN} noches) te acuestas{' '}
-          {link.bedLater === 0
-            ? 'a la misma hora'
+          {!link.bedClear || link.bedLater === 0
+            ? 'más o menos a la misma hora'
             : link.bedLater > 0
               ? `${formatDuration(link.bedLater)} más tarde`
               : `${formatDuration(-link.bedLater)} antes`}
-          {link.asleepLess !== null && link.asleepLess > 0 ? ` y duermes ${formatDuration(link.asleepLess)} menos` : ''} que el resto ({link.withoutN}).
+          {link.sleepClear && link.asleepLess !== null && link.asleepLess > 0 ? ` y duermes ${formatDuration(link.asleepLess)} menos` : ''} que el resto ({link.withoutN}).
         </p>
       ) : (
         <p className="text-[13px] text-subtle">

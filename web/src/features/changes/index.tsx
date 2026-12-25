@@ -48,8 +48,8 @@ export function ChangesPage() {
           <>
             {recent.length > 0 && (
               <p className="text-[12px] text-muted">
-                Del {shortDate(recent[0].date)} al {shortDate(recent[recent.length - 1].date)}, frente a los {BASE_DAYS} días anteriores. Solo sale lo que se
-                aparta de tu día a día normal; un hueco sin datos no cuenta como cambio.
+                Del {shortDate(recent[0].date)} al {shortDate(recent[recent.length - 1].date)}, frente a los {BASE_DAYS} días anteriores. Solo sale lo que
+                difícilmente sería tu vaivén normal; un hueco sin datos no cuenta como cambio.
               </p>
             )}
 
@@ -65,7 +65,7 @@ export function ChangesPage() {
             {cs.length === 0 ? (
               <Panel title="Sin cambios grandes">
                 <p className="text-[13px] text-muted">
-                  Todo está dentro de tu rango normal de las últimas semanas. Si acabas de empezar a medir algo, necesita unos 10 días de base antes de aparecer
+                  Nada se ha movido más de lo que se mueve solo de una semana a otra. Si acabas de empezar a medir algo, necesita unos 10 días de base antes de aparecer
                   aquí.
                 </p>
               </Panel>

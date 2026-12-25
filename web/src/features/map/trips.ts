@@ -20,8 +20,8 @@ const nextDay = (d: string) => {
 }
 
 /** Casa: el sitio marcado como casa o, si no hay, dónde sueles estar de madrugada (2–5 h). */
-export function homeFrom(places: readonly { kind: string; lat: number; lon: number }[], points: readonly Pt[]): LatLon | null {
-  const casa = places.find((p) => p.kind === 'casa')
+export function homeFrom(places: readonly { kind: string; lat: number; lon: number; contact_id?: string | null }[], points: readonly Pt[]): LatLon | null {
+  const casa = places.find((p) => p.kind === 'casa' && !p.contact_id)
   if (casa) return { lat: casa.lat, lon: casa.lon }
   const night = points.filter((p) => {
     const h = new Date(p.t).getHours()

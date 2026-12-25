@@ -3,7 +3,7 @@ import { addDays, weekdayMon0 } from '../../lib/dates'
 import type { ISODate } from '../../types/db'
 import type { Place } from './api'
 import { clean, dayStats, drawPath, fmtInt, segments, type Pt } from './logic'
-import { placeFor, visits } from './places'
+import { visits } from './places'
 
 /** Lunes de la semana de `d`. */
 export function mondayOf(d: ISODate): ISODate {
@@ -51,8 +51,10 @@ export function weekSummary(points: readonly Pt[], places: readonly Place[], mon
   const days: WeekDay[] = []
   const placeMap = new Map<string, PlaceTime & { dset: Set<ISODate> }>()
   let unnamedMs = 0
-  // Sitio guardado donde acabó parado el día anterior: la estancia que cruza la medianoche es una sola visita.
-  let carry: string | null = null
+  const end = startMs(addDays(monday, 7))
+  // Las estancias salen de la semana entera y se reparten por días: de noche el móvil casi no manda puntos, así que
+  // cortando antes por medianoche se perdían las horas en casa entre el último punto del día y el primero del siguiente.
+  const stays = visits(points.filter((p) => p.t >= startMs(monday) && p.t < end), places)
   for (let i = 0; i < 7; i++) {
     const date = addDays(monday, i)
     const a = startMs(date)
@@ -61,9 +63,9 @@ export function weekSummary(points: readonly Pt[], places: readonly Place[], mon
     const segs = segments(pts)
     const st = dayStats(pts, segs, drawPath(pts, segs))
     const per = new Map<string, number>()
-    const startsStill = segs[0]?.kind === 'stay'
-    for (const [n, v] of visits(pts, places).entries()) {
-      const ms = v.to - v.from
+    for (const v of stays) {
+      const ms = Math.min(v.to, b) - Math.max(v.from, a)
+      if (ms <= 0) continue
       if (!v.place) {
         unnamedMs += ms
         continue
@@ -71,16 +73,14 @@ export function weekSummary(points: readonly Pt[], places: readonly Place[], mon
       per.set(v.place.id, (per.get(v.place.id) ?? 0) + ms)
       const pm = placeMap.get(v.place.id) ?? { place: v.place, ms: 0, visits: 0, days: 0, dset: new Set<ISODate>() }
       pm.ms += ms
-      // Sigues donde dormiste: suma tiempo y día, pero no es otra visita.
-      if (!(n === 0 && startsStill && v.place.id === carry)) pm.visits++
+      // La que viene del día anterior suma tiempo y día, pero no es otra visita.
+      if (v.from >= a) pm.visits++
       pm.dset.add(date)
       placeMap.set(v.place.id, pm)
     }
     let top: WeekDay['top'] = null
     for (const [id, ms] of per) if (!top || ms > top.ms) top = { name: places.find((p) => p.id === id)?.name ?? '', ms }
     days.push({ date, meters: st.meters, movingMs: st.movingMs, stays: st.stays, top, hasData: pts.length > 0 })
-    const lastSeg = segs[segs.length - 1]
-    carry = lastSeg?.kind === 'stay' ? (placeFor(lastSeg, places)?.id ?? null) : null
   }
   const sum = (f: (d: WeekDay) => number) => days.reduce((x, d) => x + f(d), 0)
   const best = days.reduce<WeekDay | null>((m, d) => (d.meters > 0 && (!m || d.meters > m.meters) ? d : m), null)

@@ -6,7 +6,8 @@
 // binge-watching, p. ej. Flayelle 2020). Ver pantallas antes de dormir se asocia a acostarse más
 // tarde y dormir menos (Exelmans y Van den Bulck 2017, binge-watching y calidad de sueño): aquí solo
 // se mide la asociación en tus datos, con la misma ventana que YouTube y Spotify (acostarte − 30 min … 06:00).
-import { asleepMin } from '../sleep/regularity.ts'
+import { clearDiff, type ClearDiff } from '../sleep/nightGroups.ts'
+import { asleepMin, efficiencyOf } from '../sleep/regularity.ts'
 import { circularDiff, circularMeanMinutes, minutesOfDay, parseHHMM } from '../sleep/compute.ts'
 import type { SleepLog } from '../sleep/types'
 import { cleanTitle } from './history.ts'
@@ -263,7 +264,7 @@ export function binges(views: readonly NetflixView[]): Binge[] {
 
 // ---------- Noche y sueño ----------
 
-export interface NightLink {
+export interface NightLink extends ClearDiff {
   nights: number
   withN: number
   withoutN: number
@@ -306,11 +307,12 @@ export function nightLink(views: readonly NetflixView[], logs: readonly SleepLog
   const withoutB: number[] = []
   const withA: number[] = []
   const withoutA: number[] = []
+  const eff = efficiencyOf(logs)
   for (const l of logs) {
     if (l.date <= first || l.date > last || !l.bed_at) continue
     const late = lateMsFor(timed, l.date, targetBed) >= LATE_MIN_MS
     ;(late ? withB : withoutB).push(minutesOfDay(l.bed_at))
-    const a = asleepMin(l)
+    const a = asleepMin(l, eff)
     if (a !== null) (late ? withA : withoutA).push(a)
   }
   if (withB.length < MIN_GROUP || withoutB.length < MIN_GROUP) return null
@@ -326,6 +328,7 @@ export function nightLink(views: readonly NetflixView[], logs: readonly SleepLog
     diffMin: mb !== null && mo !== null ? Math.round(circularDiff(mb, mo)) : null,
     sleepWithMin: mean(withA),
     sleepWithoutMin: mean(withoutA),
+    ...clearDiff({ a: withB, b: withoutB }, { a: withA, b: withoutA }),
   }
 }
 
@@ -343,12 +346,13 @@ export function dayLink(views: readonly NetflixView[], logs: readonly SleepLog[]
   const withoutB: number[] = []
   const withA: number[] = []
   const withoutA: number[] = []
+  const eff = efficiencyOf(logs)
   for (const l of logs) {
     const prev = localDay(dayStart(l.date, -1))
     if (prev < first || prev > last || !l.bed_at) continue
     const w = days.has(prev)
     ;(w ? withB : withoutB).push(minutesOfDay(l.bed_at))
-    const a = asleepMin(l)
+    const a = asleepMin(l, eff)
     if (a !== null) (w ? withA : withoutA).push(a)
   }
   if (withB.length < MIN_GROUP || withoutB.length < MIN_GROUP) return null
@@ -364,6 +368,7 @@ export function dayLink(views: readonly NetflixView[], logs: readonly SleepLog[]
     diffMin: mb !== null && mo !== null ? Math.round(circularDiff(mb, mo)) : null,
     sleepWithMin: mean(withA),
     sleepWithoutMin: mean(withoutA),
+    ...clearDiff({ a: withB, b: withoutB }, { a: withA, b: withoutA }),
   }
 }
 

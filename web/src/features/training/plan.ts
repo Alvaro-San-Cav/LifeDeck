@@ -29,6 +29,8 @@ const WHAT: Record<PlanKind, Record<ReadinessLevel, string>> = {
   boxing: { push: 'asaltos intensos o sparring', normal: 'saco y técnica', easy: 'sombra y técnica suave', rest: 'descanso' },
 }
 
+const WITHOUT: Record<PlanKind, string> = { run: 'correr', strength: 'pesas', boxing: 'boxear' }
+
 const GROUP_LABEL: Record<MuscleGroup, string> = {
   legs: 'piernas',
   back: 'espalda',
@@ -78,13 +80,18 @@ export function trainingPlan(workouts: readonly Workout[], date: string, body: R
   const hardRunYesterday = last48.some((w) => w.kind === 'run' && isHard(w))
   const total = load.ratio
   // Toda la carga alta a la vez (no solo de un deporte) es cansancio general: nada de apretar.
-  const base = total !== null && total > 1.5 ? cap(body, 'normal') : body
+  // Volviendo de un parón tampoco: el pulso puede estar perfecto y las piernas no.
+  const base = (total !== null && total > 1.5) || load.comeback ? cap(body, 'normal') : body
 
   return kinds.map((kind) => {
     const r = load.byKind[kind]?.ratio ?? null
     let level = base
     const notes: string[] = []
-    if (r !== null && r > 1.5) {
+    const back = load.byKind[kind]?.comeback ?? null
+    if (back) {
+      level = cap(level, 'normal')
+      notes.push(`vuelves tras ${back.gapDays} días sin ${WITHOUT[kind]}: sube poco a poco`)
+    } else if (r !== null && r > 1.5) {
       level = cap(level, 'easy')
       notes.push(`semana de ${PLAN_LABEL[kind].toLowerCase()} muy cargada (×${r.toFixed(1).replace('.', ',')} sobre tu media)`)
     } else if (r !== null && r > 1.3) {

@@ -88,6 +88,10 @@ describe('metas', () => {
   it('peso', () => {
     expect(isWeightGoal('Bajar peso', 'kg')).toBe(true)
     expect(isWeightGoal('Correr', 'km')).toBe(false)
+    expect(isWeightGoal('Bajar a 75 kg', 'kg')).toBe(true)
+    // Levantar kilos no es pesar kilos.
+    expect(isWeightGoal('Press banca 100', 'kg')).toBe(false)
+    expect(isWeightGoal('Peso muerto 140 kg', 'kg')).toBe(false)
     const a = weightAdvice(80, 75, '2026-01-01', '2026-03-26', 180)!
     expect(a.perWeek).toBeCloseTo(-0.42, 2)
     expect(a.pace).toBe('ok')

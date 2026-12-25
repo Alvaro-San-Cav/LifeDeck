@@ -101,6 +101,31 @@ export function avgEnergy(workouts: readonly Workout[], today: ISODate, profile:
   return { bmr: b, base, training: t, total: base + t }
 }
 
+/**
+ * Gasto medido por el reloj, si hay bastantes días completos: la media de los últimos 7 y lo que gastas sin contar
+ * entrenos (mediana), para calcular hoy con tu cuerpo y no con una fórmula. null con menos de 4 días.
+ */
+export function measuredEnergy(
+  daily: readonly { date: string; kcal_total?: number | null }[],
+  workouts: readonly Workout[],
+  today: ISODate,
+  weightKg: number | null,
+): { rest: number; training: number; avg: number; days: number } | null {
+  const from = addDays(today, -7)
+  const days = daily.filter((d) => d.date >= from && d.date < today && (d.kcal_total ?? 0) > 0)
+  if (days.length < 4) return null
+  const trained = (day: string) => workouts.filter((w) => localDay(w.started_at) === day).reduce((s, w) => s + (workoutKcal(w, weightKg)?.kcal ?? 0), 0)
+  const rest = days.map((d) => Math.max(0, d.kcal_total! - trained(d.date))).sort((a, b) => a - b)
+  const mid = rest.length >> 1
+  const mean = (xs: number[]) => Math.round(xs.reduce((s, x) => s + x, 0) / xs.length)
+  return {
+    rest: Math.round(rest.length % 2 ? rest[mid] : (rest[mid - 1] + rest[mid]) / 2),
+    training: mean(days.map((d) => trained(d.date))),
+    avg: mean(days.map((d) => d.kcal_total!)),
+    days: days.length,
+  }
+}
+
 // ---------- Sueño ----------
 
 /** Horas recomendadas por edad (NSF). */
@@ -167,8 +192,11 @@ export interface WeightAdvice {
   realistic: ISODate
 }
 
+/** Levantar kilos no es una meta de peso corporal («Press banca 100 kg», «Peso muerto»). */
+const LIFT = /press|banca|sentadilla|muerto|squat|deadlift|dominada|remo|curl|levantar|mancuerna|barra|fuerza/i
+
 export function isWeightGoal(title: string, unit: string): boolean {
-  return /^kg$|^kilos?$/i.test(unit.trim()) && /peso|kg|kilo|adelgaz|bajar|engordar|subir|masa/i.test(title + ' ' + unit)
+  return /^kg$|^kilos?$/i.test(unit.trim()) && /peso|pesar|\bkg\b|kilo|adelgaz|bajar|perder|engordar|subir|ganar|masa/i.test(title) && !LIFT.test(title)
 }
 
 export function weightAdvice(start: number, target: number, today: ISODate, deadline: ISODate | null, heightCm: number | null): WeightAdvice | null {

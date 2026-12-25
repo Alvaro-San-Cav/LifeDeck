@@ -56,6 +56,17 @@ function KeepHistory() {
   const keep = useLocationKeep()
   const set = useSetLocationKeep()
   if (keep.isPending) return null
+  // Sin saber el plazo no se puede decir «Siempre»: el borrado de cada noche sigue en marcha.
+  if (keep.data === undefined) {
+    return (
+      <p role="alert" className="text-[12px] text-danger">
+        No se pudo cargar cuánto tiempo se guarda el historial.{' '}
+        <button type="button" onClick={() => void keep.refetch()} className="press min-h-11 px-1 text-accent">
+          Reintentar
+        </button>
+      </p>
+    )
+  }
   const value = String(keep.data ?? 'forever')
   return (
     <div className="flex flex-col gap-2">
@@ -629,7 +640,7 @@ export function MapPage() {
               {points.length > 0 && (
                 <>
                   <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                    <Kpi k="Fuera de casa" v={places.some((p) => p.kind === 'casa') ? fmtDur(summary.awayMs) : '—'} />
+                    <Kpi k="Fuera de casa" v={places.some((p) => p.kind === 'casa' && !p.contact_id) ? fmtDur(summary.awayMs) : '—'} />
                     <Kpi k="En movimiento" v={fmtDur(stats.movingMs)} />
                     <Kpi k="Andando" v={summary.walkMeters ? fmtKm(summary.walkMeters) : '—'} />
                     <Kpi k="Sin GPS · metro" v={summary.blindMs ? fmtDur(summary.blindMs) : '—'} />
@@ -639,7 +650,7 @@ export function MapPage() {
                   <PlaceSplit byKind={summary.byKind} />
                   <p className="hud px-1 text-[10px] text-subtle">
                     SEÑAL {stats.first ? hhmm(stats.first) : '—'} → {stats.last ? hhmm(stats.last) : '—'}
-                    {!places.some((p) => p.kind === 'casa') && ' · GUARDA TU CASA PARA VER EL TIEMPO FUERA'}
+                    {!places.some((p) => p.kind === 'casa' && !p.contact_id) && ' · GUARDA TU CASA PARA VER EL TIEMPO FUERA'}
                   </p>
 
                   <Panel

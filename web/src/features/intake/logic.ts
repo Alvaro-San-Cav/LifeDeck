@@ -83,6 +83,8 @@ const of = (logs: readonly IntakeLog[], s: Substance) => logs.filter((l) => l.su
 
 /** Vida media de la cafeína en un adulto sano (h). Varía entre 3 y 7 según la persona. */
 export const CAFFEINE_HALF_LIFE_H = 5
+/** De quien la elimina rápido a quien la elimina despacio (h). */
+export const CAFFEINE_HALF_LIFE_RANGE_H = [3, 7] as const
 
 /** mg de cafeína aún activos en el instante `at` (decaimiento exponencial desde cada toma). */
 export function caffeineActive(logs: readonly IntakeLog[], at: number, halfLifeH = CAFFEINE_HALF_LIFE_H): number {
@@ -155,6 +157,8 @@ export function caffeineCutoff(logs: readonly IntakeLog[], now: number, bed: num
 export const UBE_G = 10
 /** Eliminación media: 0,15 g/l de sangre por hora. */
 export const BAC_ELIM_PER_H = 0.15
+/** Eliminación en la gente, de lenta a rápida (g/l por hora). */
+export const BAC_ELIM_RANGE = [0.1, 0.2] as const
 
 export interface Body {
   weightKg: number
@@ -166,7 +170,7 @@ export interface Body {
  * gramos / (peso × r) y el cuerpo elimina a ritmo constante mientras quede alcohol.
  * Supone absorción inmediata, así que el pico real llega algo más tarde y más bajo.
  */
-export function bacAt(logs: readonly IntakeLog[], at: number, body: Body): number {
+export function bacAt(logs: readonly IntakeLog[], at: number, body: Body, elim = BAC_ELIM_PER_H): number {
   const r = body.sex === 'female' ? 0.55 : 0.68
   if (!(body.weightKg > 0)) return 0
   let bac = 0
@@ -176,17 +180,17 @@ export function bacAt(logs: readonly IntakeLog[], at: number, body: Body): numbe
     .filter((d) => d.t <= at)
     .sort((a, b) => a.t - b.t)
   for (const d of drinks) {
-    if (last) bac = Math.max(0, bac - (BAC_ELIM_PER_H * (d.t - last)) / H)
+    if (last) bac = Math.max(0, bac - (elim * (d.t - last)) / H)
     bac += d.g / (body.weightKg * r)
     last = d.t
   }
-  return last ? Math.max(0, bac - (BAC_ELIM_PER_H * (at - last)) / H) : 0
+  return last ? Math.max(0, bac - (elim * (at - last)) / H) : 0
 }
 
 /** Instante en que el alcohol estimado llega a cero; null si ya es cero. */
-export function soberAt(logs: readonly IntakeLog[], now: number, body: Body): number | null {
-  const bac = bacAt(logs, now, body)
-  return bac > 0 ? now + (bac / BAC_ELIM_PER_H) * H : null
+export function soberAt(logs: readonly IntakeLog[], now: number, body: Body, elim = BAC_ELIM_PER_H): number | null {
+  const bac = bacAt(logs, now, body, elim)
+  return bac > 0 ? now + (bac / elim) * H : null
 }
 
 // ── Resúmenes ────────────────────────────────────────────────────────────────

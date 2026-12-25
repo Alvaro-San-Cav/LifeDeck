@@ -3,7 +3,8 @@
 // Fórmulas y referencias:
 //  - VDOT (Daniels y Gilbert, «Oxygen Power», 1979; Daniels' Running Formula): VO2 del ritmo y % de VO2max
 //    sostenible según la duración → VO2max efectivo de una marca. De ahí salen predicciones y ritmos.
-//  - Carga aguda:crónica (7 d / media semanal de 28 d): zona 0,8–1,3 con menos lesiones (Gabbett 2016, BJSM).
+//  - Carga aguda:crónica (7 d / media semanal de 28 d; Gabbett 2016, BJSM): describe saltos de carga; que prediga
+//    lesiones está muy discutido, así que no se afirma. Tras un parón no se calcula (ver historyOf).
 //    Garmin «activityTrainingLoad» si existe; si no, TRIMP de Edwards con las zonas de FC (Edwards 1993).
 //  - Distribución de intensidad ~80 % suave / 20 % intenso en fondistas (Seiler 2010; Stöggl y Sperlich 2014).
 //  - Subir la cadencia un 5–10 % reduce la carga en rodilla y cadera (Heiderscheit 2011).
@@ -118,6 +119,19 @@ export function personalBests(workouts: readonly Workout[], since?: ISODate): Ef
 export interface VdotResult {
   vdot: number
   effort: Effort
+  /** Hay al menos un esfuerzo de verdad en el periodo. Si no, el VDOT es solo un mínimo: de un rodaje no sale una marca. */
+  solid: boolean
+  /** Carrera más larga del periodo (km). */
+  longestKm: number
+}
+
+/** Pulso medio (fracción de tu máximo visto) desde el que una carrera de 3 km o más cuenta como esfuerzo de verdad. */
+export const HARD_HR = 0.84
+
+/** ¿Se corrió fuerte? Sin pulso no se puede saber y se da por bueno. */
+function ranHard(w: Workout, maxSeen: number): boolean {
+  if ((w.rpe ?? 0) >= 8) return true
+  return !w.avg_hr || !maxSeen || w.avg_hr / maxSeen >= HARD_HR
 }
 
 /**
@@ -126,7 +140,7 @@ export interface VdotResult {
  */
 export function currentVdot(workouts: readonly Workout[], today: ISODate, days = 90): VdotResult | null {
   const since = addDays(today, -days)
-  let best: VdotResult | null = null
+  let best: { vdot: number; effort: Effort } | null = null
   const consider = (e: Effort) => {
     const v = vdotFrom(e.meters, e.seconds)
     if (Number.isFinite(v) && v > 20 && v < 90 && (!best || v > best.vdot)) best = { vdot: Math.round(v * 10) / 10, effort: e }
@@ -148,7 +162,14 @@ export function currentVdot(workouts: readonly Workout[], today: ISODate, days =
       exact: true,
     })
   }
-  return best
+  if (!best) return null
+  const recent = workouts.filter((w) => isRun(w) && localDay(w.started_at) >= since && localDay(w.started_at) <= today)
+  const maxSeen = Math.max(0, ...workouts.map((w) => w.max_hr ?? 0))
+  return {
+    ...(best as { vdot: number; effort: Effort }),
+    solid: recent.some((w) => Number(w.distance_km) >= 3 && ranHard(w, maxSeen)),
+    longestKm: Math.max(0, ...recent.map((w) => Number(w.distance_km))),
+  }
 }
 
 export interface Prediction {
@@ -158,8 +179,12 @@ export interface Prediction {
   pace: number
 }
 
-export function predictions(vdot: number): Prediction[] {
-  return DISTANCES.filter((d) => d.meters >= 5000).map((d) => {
+/** Tirada (km) que hace falta en los últimos meses para que la previsión de una distancia larga tenga sentido. */
+export const LONG_RUN_KM: Record<string, number> = { half: 14, marathon: 26 }
+
+/** Marcas previstas. Con `longestKm`, solo las distancias para las que hay fondo: el VDOT no sabe si aguantas 42 km. */
+export function predictions(vdot: number, longestKm = Infinity): Prediction[] {
+  return DISTANCES.filter((d) => d.meters >= 5000 && longestKm >= (LONG_RUN_KM[d.key] ?? 0)).map((d) => {
     const seconds = timeForVdot(vdot, d.meters)
     return { key: d.key, label: d.label, seconds, pace: Math.round(seconds / (d.meters / 1000)) }
   })
@@ -247,6 +272,15 @@ export interface KindLoad {
   acute: number
   chronic: number
   ratio: number | null
+  comeback: Comeback | null
+}
+
+/** Vuelta tras un parón: la media de 28 días está casi vacía y compararse con ella no dice nada. */
+export interface Comeback {
+  /** Días sin entrenar antes de volver. */
+  gapDays: number
+  /** Primer entreno tras el parón. */
+  since: ISODate
 }
 
 export interface LoadStatus {
@@ -254,6 +288,8 @@ export interface LoadStatus {
   chronic: number
   ratio: number | null
   band: LoadBand | null
+  /** No null mientras no haya 3 semanas desde la vuelta: el ratio va a null. */
+  comeback: Comeback | null
   /** Carga por semana (8 semanas, la última es la actual). */
   weeks: { week: ISODate; load: number }[]
   /** Lo mismo por tipo de entreno: una semana fuerte de carrera no es una de pesas. */
@@ -275,21 +311,45 @@ function ratioOf(acute: number, chronic: number, historyDays: number): number | 
   return historyDays >= 21 && chronic > 0 ? Math.round((acute / chronic) * 100) / 100 : null
 }
 
+/** Días seguidos sin entrenar que cuentan como parón (de un solo tipo: más, porque alternar deportes no es parar). */
+export const BREAK_DAYS = 14
+export const KIND_BREAK_DAYS = 21
+
+/**
+ * Desde cuándo cuenta el historial para la media: el primer entreno o, si hubo un parón, el primero tras él. Contar
+ * las semanas vacías hace que entrenar normal al volver parezca «×4 sobre tu media».
+ */
+function historyOf(times: readonly number[], end: number, breakDays: number): { days: number; comeback: Comeback | null } {
+  const ts = times.filter((t) => t < end).sort((a, b) => a - b)
+  if (!ts.length) return { days: 0, comeback: null }
+  let start = ts[0]
+  let gap = 0
+  for (let i = 1; i < ts.length; i++) {
+    const d = (ts[i] - ts[i - 1]) / DAY_MS
+    if (d >= breakDays) {
+      start = ts[i]
+      gap = d
+    }
+  }
+  const days = (end - start) / DAY_MS
+  return { days, comeback: gap && days < 21 ? { gapDays: Math.round(gap), since: localDay(new Date(start).toISOString()) } : null }
+}
+
 export function loadStatus(workouts: readonly Workout[], today: ISODate): LoadStatus {
   const end = Date.parse(addDays(today, 1) + 'T00:00:00')
   let acute = 0
   let chronic28 = 0
-  let first = Infinity
-  const kinds: Partial<Record<WorkoutKind, { acute: number; c28: number; first: number }>> = {}
+  const all: number[] = []
+  const kinds: Partial<Record<WorkoutKind, { acute: number; c28: number; times: number[] }>> = {}
   const weekStart = weekStartOf(today)
   const weeks = Array.from({ length: 8 }, (_, i) => ({ week: addDays(weekStart, (i - 7) * 7), load: 0 }))
   for (const w of workouts) {
     const l = sessionLoad(w)
     if (l === null) continue
     const t = Date.parse(w.started_at)
-    first = Math.min(first, t)
-    const k = (kinds[w.kind] ??= { acute: 0, c28: 0, first: Infinity })
-    k.first = Math.min(k.first, t)
+    all.push(t)
+    const k = (kinds[w.kind] ??= { acute: 0, c28: 0, times: [] })
+    k.times.push(t)
     const ago = (end - t) / DAY_MS
     if (ago >= 0 && ago < 7) {
       acute += l
@@ -302,22 +362,23 @@ export function loadStatus(workouts: readonly Workout[], today: ISODate): LoadSt
     const wk = weeks.find((x) => x.week === weekStartOf(localDay(w.started_at)))
     if (wk) wk.load += l
   }
-  const historyDays = Number.isFinite(first) ? (end - first) / DAY_MS : 0
+  const { days: historyDays, comeback } = historyOf(all, end, BREAK_DAYS)
   const chronic = chronic28 / chronicWeeks(historyDays)
   const ratio = ratioOf(acute, chronic, historyDays)
   const byKind: Partial<Record<WorkoutKind, KindLoad>> = {}
-  for (const [kind, k] of Object.entries(kinds) as [WorkoutKind, { acute: number; c28: number; first: number }][]) {
+  for (const [kind, k] of Object.entries(kinds) as [WorkoutKind, { acute: number; c28: number; times: number[] }][]) {
     // Cada tipo necesita sus propias 3 semanas: la primera sesión de fuerza tras un mes sin pesas daría ×4 y no es
     // una semana «muy cargada», es empezar.
-    const own = (end - k.first) / DAY_MS
+    const { days: own, comeback: back } = historyOf(k.times, end, KIND_BREAK_DAYS)
     const c = k.c28 / chronicWeeks(Math.min(historyDays, own))
-    byKind[kind] = { acute: Math.round(k.acute), chronic: Math.round(c), ratio: ratioOf(k.acute, c, own) }
+    byKind[kind] = { acute: Math.round(k.acute), chronic: Math.round(c), ratio: ratioOf(k.acute, c, own), comeback: back }
   }
   return {
     acute: Math.round(acute),
     chronic: Math.round(chronic),
     ratio,
     band: ratio === null ? null : loadBand(ratio),
+    comeback,
     weeks: weeks.map((x) => ({ ...x, load: Math.round(x.load) })),
     byKind,
   }

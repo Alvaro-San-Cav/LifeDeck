@@ -3,7 +3,8 @@
 // Es correlación con tus propios datos, no causa. Lógica pura.
 import { addDays, localDateOf } from '../../lib/dates.ts'
 import { circularDiff, minutesOfDay, parseHHMM } from './compute.ts'
-import { asleepMin } from './regularity.ts'
+import { beatsChance, groupsP } from '../../lib/chance.ts'
+import { asleepMin, efficiencyOf } from './regularity.ts'
 import type { SleepLog } from './types'
 
 /** Lo que se sabe de una tarde/noche (fecha = día de la tarde; la noche acaba al día siguiente). */
@@ -139,6 +140,8 @@ export interface Factor {
   deltaScore: number | null
   nWith: number
   nWithout: number
+  /** Probabilidad de una diferencia así por azar, mirando solo este factor. */
+  p: number
 }
 
 export const MIN_NIGHTS = 4
@@ -146,9 +149,13 @@ export const MIN_DELTA = 10
 
 const mean = (v: number[]) => v.reduce((a, b) => a + b, 0) / v.length
 
-/** Factores con efecto apreciable (≥10 min) y al menos 4 noches a cada lado, de más a menos efecto. */
+/**
+ * Factores con efecto apreciable (≥10 min) y al menos 4 noches a cada lado que además superan al azar contando todos
+ * los que se miran, de más a menos efecto.
+ */
 export function sleepFactors(inp: FactorInput): Factor[] {
   const facts = eveningFacts(inp)
+  const eff = efficiencyOf(inp.logs)
   const out: Factor[] = []
   for (const f of defs(facts)) {
     const yes: number[] = []
@@ -156,7 +163,7 @@ export function sleepFactors(inp: FactorInput): Factor[] {
     const yesS: number[] = []
     const noS: number[] = []
     for (const l of inp.logs) {
-      const a = asleepMin(l)
+      const a = asleepMin(l, eff)
       const e = facts.get(addDays(l.date, -1))
       const t = e ? f.test(e) : undefined
       if (a === null || t === undefined) continue
@@ -168,7 +175,6 @@ export function sleepFactors(inp: FactorInput): Factor[] {
     const withMin = Math.round(mean(yes))
     const withoutMin = Math.round(mean(no))
     const deltaMin = withMin - withoutMin
-    if (Math.abs(deltaMin) < MIN_DELTA) continue
     out.push({
       id: f.id,
       label: f.label,
@@ -178,7 +184,9 @@ export function sleepFactors(inp: FactorInput): Factor[] {
       deltaScore: yesS.length >= MIN_NIGHTS && noS.length >= MIN_NIGHTS ? Math.round(mean(yesS) - mean(noS)) : null,
       nWith: yes.length,
       nWithout: no.length,
+      p: groupsP(yes, no),
     })
   }
-  return out.sort((a, b) => Math.abs(b.deltaMin) - Math.abs(a.deltaMin))
+  const real = beatsChance(out, (f) => f.p)
+  return out.filter((f) => real.has(f) && Math.abs(f.deltaMin) >= MIN_DELTA).sort((a, b) => Math.abs(b.deltaMin) - Math.abs(a.deltaMin))
 }

@@ -164,12 +164,6 @@ export function kgForTarget(vo2: number, weightKg: number, target: number): numb
   return kg > weightKg * 0.15 ? null : Math.round(kg * 10) / 10
 }
 
-/** Mortalidad relativa aproximada por MET de diferencia (Kodama 2009: −13 % por MET). */
-export function metsGain(delta: number): { mets: number; riskPct: number } {
-  const mets = delta / 3.5
-  return { mets: Math.round(mets * 10) / 10, riskPct: Math.round((1 - Math.pow(0.87, mets)) * 100) }
-}
-
 /** Mejora esperable en 8–12 semanas según el nivel (más margen cuanto más bajo). Rango en ml/kg/min. */
 export function expectedGain(lv: Vo2Level): [number, number] {
   return lv === 'poor' ? [4, 7] : lv === 'fair' ? [3, 6] : lv === 'good' ? [2, 4] : lv === 'excellent' ? [1, 3] : [0.5, 2]

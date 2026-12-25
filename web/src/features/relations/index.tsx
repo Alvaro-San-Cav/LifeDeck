@@ -1,5 +1,5 @@
 // Relaciones: eliges un objetivo (sueño, ánimo, VFC, gasto…) y ves qué otras variables de TODAS las fuentes se mueven
-// con él, el mismo día o el anterior. Solo salen las que se repiten en las dos mitades del periodo.
+// con él, el mismo día o el anterior. Solo salen las que se repiten en las dos mitades del periodo y superan al azar.
 import { useMemo, useState } from 'react'
 import { Panel } from '../../components/media'
 import { EmptyState, Page, Segmented, cx } from '../../components/ui'
@@ -95,9 +95,9 @@ export function RelationsPage() {
               <p className="text-[12px] text-muted">
                 {result.targetDays} días con dato de <span className="text-text">{inSentence(target.label)}</span>.{' '}
                 {result.tested === 1 ? 'Se ha mirado 1 factor' : `Se han mirado ${result.tested} factores`}:{' '}
-                <span className="text-text">{result.found.length}</span> {result.found.length === 1 ? 'se repite' : 'se repiten'} en las dos mitades del periodo
+                <span className="text-text">{result.found.length}</span> {result.found.length === 1 ? 'aguanta' : 'aguantan'} la prueba
                 {result.discarded > 0 &&
-                  ` y ${result.discarded} ${result.discarded === 1 ? 'se descarta (flojo o de una sola racha)' : 'se descartan (flojos o de una sola racha)'}`}
+                  ` y ${result.discarded} ${result.discarded === 1 ? 'se descarta (podría ser casualidad)' : 'se descartan (podrían ser casualidad)'}`}
                 .
               </p>
             )}
@@ -107,8 +107,8 @@ export function RelationsPage() {
             {result && result.found.length === 0 && (
               <Panel title="Nada firme todavía">
                 <p className="text-[13px] text-muted">
-                  Ningún factor se mueve con {inSentence(target.label)} de forma que se repita. Con más semanas de datos (o un periodo más largo) irán
-                  saliendo. Que no salga nada también es un resultado: no hay nada que lo explique de forma clara.
+                  Nada de lo que se ha mirado se mueve con {inSentence(target.label)} más de lo que se movería por casualidad. Con más semanas de datos
+                  puede ir saliendo algo; mientras tanto, mejor no sacar conclusiones.
                 </p>
               </Panel>
             )}
@@ -148,6 +148,10 @@ export function RelationsPage() {
             <Panel title="Cómo leerlo">
               <ul className="flex list-disc flex-col gap-1 pl-4 text-[12px] text-muted">
                 <li>Solo cuentan los días con dato en los dos lados: un hueco es que falta, no un cero.</li>
+                <li>
+                  Al mirar tantas cosas a la vez, alguna coincide siempre. Aquí solo sale lo que difícilmente sería casualidad: de cada 10 relaciones que
+                  veas, como mucho 1 debería ser falsa.
+                </li>
                 <li>Se quita el efecto «fin de semana» (también de las medias de cada frase), para no confundirlo con el factor.</li>
                 <li>«Día anterior» es lo de la víspera; el sueño de un día es el de la noche anterior.</li>
                 <li>«Mismo día» puede ir en los dos sentidos (dormir mal y tomar más café, o al revés).</li>

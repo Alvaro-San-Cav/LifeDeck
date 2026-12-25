@@ -53,14 +53,16 @@ const round = (x: number, d = 1) => Math.round(x * 10 ** d) / 10 ** d
 
 /** Valor actual que tocaría según la fuente, o null si aún no hay datos. */
 export function autoValue(
-  goal: { auto?: string | null; start_value: number; start_date: string },
+  goal: { auto?: string | null; start_value: number; start_date: string; deadline?: string | null },
   d: GoalData,
   localDate: (iso: string) => string | null,
 ): number | null {
   const src = sourceDef(goal.auto)
   if (!src) return null
   const since = goal.start_date
-  const ws = d.workouts.filter((w) => (localDate(w.started_at) ?? '') >= since)
+  // Lo de después de la fecha límite no cuenta: una meta de 2026 no se completa corriendo en enero de 2027.
+  const inDates = (date: string) => date >= since && (!goal.deadline || date <= goal.deadline)
+  const ws = d.workouts.filter((w) => inDates(localDate(w.started_at) ?? ''))
   const sum = (x: number) => round(goal.start_value + x)
   switch (src.id) {
     case 'run_km':
@@ -72,11 +74,11 @@ export function autoValue(
     case 'train_hours':
       return sum(ws.reduce((a, w) => a + (w.duration_min ?? 0), 0) / 60)
     case 'steps':
-      return sum(d.steps.filter((s) => s.date >= since).reduce((a, s) => a + (s.steps ?? 0), 0))
+      return sum(d.steps.filter((s) => inDates(s.date)).reduce((a, s) => a + (s.steps ?? 0), 0))
     case 'books':
-      return sum(d.books.filter((b) => b.status === 'read' && b.finished_on && b.finished_on >= since).length)
+      return sum(d.books.filter((b) => b.status === 'read' && b.finished_on && inDates(b.finished_on)).length)
     case 'pages':
-      return sum([...d.pages].filter(([date]) => date >= since).reduce((a, [, p]) => a + p, 0))
+      return sum([...d.pages].filter(([date]) => inDates(date)).reduce((a, [, p]) => a + p, 0))
     case 'weight': {
       const last = d.weights.at(-1)
       return last ? round(last.weight_kg) : null
@@ -109,8 +111,23 @@ export function isUntouched(
   return measured === null
 }
 
-/** Metas automáticas cuyo valor ha cambiado (sin tocar archivadas). */
-export function goalUpdates<G extends { id: string; auto?: string | null; archived: boolean; current_value: number; start_value: number; start_date: string }>(
+/**
+ * Metas automáticas cuyo valor ha cambiado (sin tocar archivadas). Una meta de suma marcada como completada a mano no se
+ * reabre porque llegue otro dato y siga por debajo; las de nivel (peso) sí, si la medida vuelve a quedar lejos.
+ */
+export function goalUpdates<
+  G extends {
+    id: string
+    auto?: string | null
+    archived: boolean
+    current_value: number
+    start_value: number
+    target_value?: number
+    start_date: string
+    deadline?: string | null
+    completed_at?: string | null
+  },
+>(
   goals: readonly G[],
   d: GoalData,
   localDate: (iso: string) => string | null,
@@ -119,6 +136,7 @@ export function goalUpdates<G extends { id: string; auto?: string | null; archiv
   for (const g of goals) {
     if (g.archived || !g.auto) continue
     const v = autoValue(g, d, localDate)
+    if (v !== null && g.completed_at && sourceDef(g.auto)?.mode === 'sum' && v < (g.target_value ?? 0)) continue
     if (v !== null && Math.abs(v - g.current_value) >= 0.05) out.push({ goal: g, value: v })
   }
   return out

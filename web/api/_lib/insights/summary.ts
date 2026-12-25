@@ -3,6 +3,7 @@
 import { addDays, localDateOf, timeLocal, weekdayMon0 } from '../../../src/lib/dates.ts'
 import { isAvoid, isCompleted, isScheduled, streakWindowStart } from '../../../src/lib/domain.ts'
 import { computeStreak } from '../../../src/features/habits/streaks.ts'
+import { EST_EPISODE_MIN, EST_MOVIE_MIN } from '../../../src/features/netflix/analysis.ts'
 import { computePace } from '../../../src/features/goals/pace.ts'
 import type { Goal, Habit } from '../../../src/types/db.ts'
 import { MAX_SESSION_MS } from '../pcUsage.ts'
@@ -144,7 +145,7 @@ const SPECS = {
   outdoor: { table: 'outdoor_hourly', columns: 'at, temp_c, humidity, precip_mm, aqi, pm25, no2, pollen', time: 'at', kind: 'ts' },
   finance: { table: 'finance_entries', columns: 'date, kind, amount, category, relevance, status', time: 'date', kind: 'date' },
   youtube: { table: 'youtube_watches', columns: 'watched_at, video_id, channel, music', time: 'watched_at', kind: 'ts' },
-  netflix: { table: 'netflix_views', columns: 'started_at, duration_s, show, title', time: 'started_at', kind: 'ts' },
+  netflix: { table: 'netflix_views', columns: 'started_at, duration_s, timed, show, title', time: 'started_at', kind: 'ts' },
   spotify: { table: 'spotify_plays', columns: 'played_at, artist, ms_played, duration_ms', time: 'played_at', kind: 'ts' },
   steam: { table: 'steam_playtime', columns: 'appid, at, minutes', time: 'at', kind: 'ts' },
   bookProgress: { table: 'book_progress', columns: 'book_id, date, page', time: 'date', kind: 'date' },
@@ -672,7 +673,9 @@ export async function buildSummary(
   for (const r of rows.netflix) {
     both(tsDate(r.started_at), (b) => {
       b.media.nfViews++
-      b.media.nfMin += (num(r.duration_s) ?? 0) / 60
+      // El CSV sencillo no trae duración: la misma estimación que la app, no 0 minutos.
+      const sec = r.timed === false ? null : num(r.duration_s)
+      b.media.nfMin += sec !== null ? Math.max(0, sec) / 60 : r.show ? EST_EPISODE_MIN : EST_MOVIE_MIN
     })
   }
   for (const r of rows.spotify) {

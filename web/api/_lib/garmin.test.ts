@@ -211,8 +211,8 @@ describe('mapGarminActivity', () => {
 })
 
 describe('utilidades', () => {
-  it('incrementalRange: 2 días de margen hasta mañana', () => {
-    expect(incrementalRange('2026-11-15T10:00:00Z', NOW)).toEqual({ startDate: '2026-11-13', endDate: '2026-11-16' })
+  it('incrementalRange: 7 días de margen hasta mañana', () => {
+    expect(incrementalRange('2026-11-15T10:00:00Z', NOW)).toEqual({ startDate: '2026-11-08', endDate: '2026-11-16' })
     // Ilegible: una semana atrás (antes lanzaba RangeError y la sync acababa en 500). Futuro: se recorta a ahora.
     expect(() => incrementalRange('basura', NOW)).not.toThrow()
     expect(incrementalRange('2030-01-01T00:00:00Z', NOW).startDate <= incrementalRange('2030-01-01T00:00:00Z', NOW).endDate).toBe(true)
@@ -325,7 +325,7 @@ describe('handleGarminRequest', () => {
     expect(m.get()).toMatchObject({ sleepBackfillDone: true, sleepBackfillVersion: SLEEP_PARSER_VERSION })
   })
 
-  it('backfill de sueño al día: sync incremental (última sync - 2 días)', async () => {
+  it('backfill de sueño al día: sync incremental (última sync - 7 días)', async () => {
     const m = memStore(
       account({ backfillDone: true, lastSyncAt: '2026-11-15T08:00:00Z', sleepBackfillDone: true, sleepBackfillVersion: SLEEP_PARSER_VERSION }),
     )
@@ -334,7 +334,22 @@ describe('handleGarminRequest', () => {
     const fetchFn: Fetch = async (url, init) => (url.includes('/sleep-service/') ? (calls.push(url), jsonRes([])) : base(url, init))
     await handleGarminRequest(post('sync'), m.store, cfg, fetchFn, () => NOW)
     const first = calls.find((c) => c.includes('dailySleepSummariesByDate'))!
-    expect(new URL(first).searchParams.get('startDate')).toBe('2026-11-13')
+    expect(new URL(first).searchParams.get('startDate')).toBe('2026-11-08')
+  })
+
+  it('si el sueño falla en una sync normal, la siguiente vuelve a traer los 60 días (last_sync_at ya ha avanzado)', async () => {
+    const m = memStore(account({ backfillDone: true, lastSyncAt: '2026-10-26T08:00:00Z', sleepBackfillDone: true, sleepBackfillVersion: SLEEP_PARSER_VERSION }))
+    const calls: string[] = []
+    const base = garminFetch([[], []], calls)
+    let down = true
+    const fetchFn: Fetch = async (url, init) => (url.includes('/sleep-service/') ? (calls.push(url), down ? jsonRes({}, 500) : jsonRes([])) : base(url, init))
+    await handleGarminRequest(post('sync'), m.store, cfg, fetchFn, () => NOW)
+    expect(m.get()).toMatchObject({ lastSyncAt: new Date(NOW).toISOString(), sleepBackfillDone: false })
+    down = false
+    calls.length = 0
+    await handleGarminRequest(post('sync'), m.store, cfg, fetchFn, () => NOW)
+    expect(new URL(calls.find((c) => c.includes('dailySleepSummariesByDate'))!).searchParams.get('startDate')).toBe('2026-09-16')
+    expect(m.get()?.sleepBackfillDone).toBe(true)
   })
 
   it('si el rango de sueño falla en el backfill, no lo da por hecho (el plan B solo cubre 7 días)', async () => {
@@ -373,12 +388,12 @@ describe('handleGarminRequest', () => {
     expect(new URL(calls.find((c) => c.includes('/search/'))!).searchParams.get('start')).toBe('200')
   })
 
-  it('sync incremental: startDate = última sync - 2 días', async () => {
+  it('sync incremental: startDate = última sync - 7 días', async () => {
     const m = memStore(account({ backfillDone: true, lastSyncAt: '2026-11-15T10:00:00Z' }))
     const calls: string[] = []
     await handleGarminRequest(post('sync'), m.store, cfg, garminFetch([[act()]], calls), () => NOW)
     const q = new URL(calls.find((c) => c.includes('/search/'))!).searchParams
-    expect(q.get('startDate')).toBe('2026-11-13')
+    expect(q.get('startDate')).toBe('2026-11-08')
     expect(q.get('endDate')).toBe('2026-11-16')
     expect(q.get('limit')).toBe('100')
   })

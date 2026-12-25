@@ -34,7 +34,7 @@ export function PlacesView({ today }: { today: string }) {
   const stats = useMemo(() => placeStats(vs, places), [vs, places])
   const sugg = useMemo(() => suggestions(vs), [vs])
   const tracked = vs.reduce((a, v) => a + (v.to - v.from), 0)
-  const home = stats.filter((s) => s.place.kind === 'casa').reduce((a, s) => a + s.ms, 0)
+  const home = stats.filter((s) => s.place.kind === 'casa' && !s.place.contact_id).reduce((a, s) => a + s.ms, 0)
   const focus = useMemo<[number, number][]>(
     () => [...places.map((p) => [p.lat, p.lon] as [number, number]), ...sugg.map((s) => [s.lat, s.lon] as [number, number])],
     // eslint-disable-next-line react-hooks/exhaustive-deps

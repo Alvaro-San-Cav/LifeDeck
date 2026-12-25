@@ -1,6 +1,7 @@
 // Cruces en dispersión: cada noche (o cada día en casa) es un punto, aire en X y lo tuyo en Y (sueño, VFC, pulso,
 // ánimo, estrés), con su recta y su correlación. Y el mapa de calor del CO2 por día y hora. Lógica pura: son
 // correlaciones, no pruebas de causa.
+import { beatsChance, corrP } from '../../lib/chance'
 import type { GarminDaily } from '../training/health'
 import type { JournalEntry } from '../../types/db'
 import { coveredMin, localDay, type AirRow, type DayExposure } from './analysis'
@@ -44,7 +45,13 @@ export interface Fit {
   r: number
   slope: number
   intercept: number
+  /** Probabilidad de una correlación así por azar, mirando solo esta. */
+  p: number
 }
+
+/** Al cruzar a mano hay 28 combinaciones: por debajo de esto ya no es fácil que salga por casualidad. */
+export const CLEAR_P = 0.01
+export const isClear = (f: Fit) => f.p < CLEAR_P && strength(f.r) !== 'none'
 
 /** Recta de mínimos cuadrados y correlación. Hacen falta 5 puntos y algo de variación en los dos ejes. */
 export function fit(pts: readonly { x: number; y: number }[]): Fit | null {
@@ -62,7 +69,8 @@ export function fit(pts: readonly { x: number; y: number }[]): Fit | null {
   }
   if (sxx < 1e-9 || syy < 1e-9) return null
   const slope = sxy / sxx
-  return { n, r: sxy / Math.sqrt(sxx * syy), slope, intercept: my - slope * mx }
+  const r = sxy / Math.sqrt(sxx * syy)
+  return { n, r, p: corrP(r, n), slope, intercept: my - slope * mx }
 }
 
 export type Strength = 'none' | 'weak' | 'moderate' | 'strong'
@@ -123,19 +131,22 @@ export function dayPoints(days: readonly DayExposure[], x: AirX, y: DayY, journa
   return out
 }
 
-/** Todas las combinaciones con correlación al menos moderada, de más a menos fuerte (para el titular). */
+/** Combinaciones con correlación al menos moderada que superan al azar contando todas, de más a menos fuerte. */
 export function strongest(
   ns: readonly NightFull[],
   journal: readonly JournalEntry[],
   daily: readonly GarminDaily[],
 ): { x: AirX; y: NightY; fit: Fit }[] {
-  const out: { x: AirX; y: NightY; fit: Fit }[] = []
+  const all: { x: AirX; y: NightY; fit: Fit }[] = []
   for (const { key: x } of AIR_X)
     for (const y of NIGHT_Y) {
       const f = fit(nightPoints(ns, x, y, journal, daily).filter((p) => p.clean))
-      if (f && f.n >= 8 && strength(f.r) !== 'none' && strength(f.r) !== 'weak') out.push({ x, y, fit: f })
+      if (f && f.n >= 8) all.push({ x, y, fit: f })
     }
-  return out.sort((a, b) => Math.abs(b.fit.r) - Math.abs(a.fit.r))
+  const real = beatsChance(all, (c) => c.fit.p)
+  return all
+    .filter((c) => real.has(c) && Math.abs(c.fit.r) >= 0.4)
+    .sort((a, b) => Math.abs(b.fit.r) - Math.abs(a.fit.r))
 }
 
 export interface HeatDay {

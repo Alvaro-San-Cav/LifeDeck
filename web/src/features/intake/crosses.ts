@@ -2,7 +2,8 @@
 // (cafeína al acostarte, alcohol esa noche, café antes de entrenar, creatina antes y después…). Puro.
 // Solo cuentan los días desde que empezaste a apuntar esa sustancia: antes, «sin» sería no saberlo.
 // Son comparaciones con tus propios datos, no pruebas de causa.
-import { MIN_RHO, relate, spearman, type FactDay, type FactVar, type Relation } from '../../lib/relations'
+import { beatsChance, corrP, groupsP } from '../../lib/chance'
+import { credible, relate, spearman, type FactDay, type FactVar, type Relation } from '../../lib/relations'
 import { addDays, localDateOf } from '../../lib/dates'
 import type { Workout } from '../../types/db'
 import type { SleepLog } from '../sleep/types'
@@ -33,6 +34,10 @@ export interface Compare {
   better: 1 | -1 | 0
   /** Diferencia «a − b» en desviaciones típicas (d de Cohen). */
   d: number
+  /** Probabilidad de una diferencia así por azar, mirando solo esta. */
+  p: number
+  /** Supera al azar contando todas las comparaciones de la sustancia. */
+  clear: boolean
   note?: string
 }
 
@@ -41,7 +46,7 @@ export interface Crosses {
   /** Títulos de lo que aún no se puede comparar (faltan casos en algún grupo). */
   missing: string[]
   /** Dosis frente a una medida, por rangos (Spearman); null si no hay bastantes pares. */
-  trend: { label: string; rho: number; n: number } | null
+  trend: { label: string; rho: number; n: number; clear: boolean } | null
 }
 
 const mean = (xs: readonly number[]) => xs.reduce((s, x) => s + x, 0) / xs.length
@@ -56,10 +61,10 @@ export function cohenD(a: readonly number[], b: readonly number[]): number {
   return ma === mb ? 0 : Math.sign(ma - mb) * 10
 }
 
-/** «se nota» desde 0,5; «leve» desde 0,2; por debajo, iguales. */
-export const effectLabel = (d: number) => (Math.abs(d) >= 0.5 ? 'se nota' : Math.abs(d) >= 0.2 ? 'leve' : 'igual')
+/** «se nota» desde 0,5; «leve» desde 0,2; por debajo, iguales. Si no supera al azar no se afirma nada. */
+export const effectLabel = (d: number, clear = true) => (!clear ? 'puede ser casualidad' : Math.abs(d) >= 0.5 ? 'se nota' : Math.abs(d) >= 0.2 ? 'leve' : 'igual')
 
-type Spec = Omit<Compare, 'a' | 'b' | 'd'> & { aLabel: string; bLabel: string }
+type Spec = Omit<Compare, 'a' | 'b' | 'd' | 'p' | 'clear'> & { aLabel: string; bLabel: string }
 
 class Collector {
   found: Compare[] = []
@@ -72,7 +77,12 @@ class Collector {
       return
     }
     const { aLabel, bLabel, ...rest } = spec
-    this.found.push({ ...rest, a: { label: aLabel, n: xa.length, mean: mean(xa) }, b: { label: bLabel, n: xb.length, mean: mean(xb) }, d: cohenD(xa, xb) })
+    this.found.push({ ...rest, a: { label: aLabel, n: xa.length, mean: mean(xa) }, b: { label: bLabel, n: xb.length, mean: mean(xb) }, d: cohenD(xa, xb), p: groupsP(xa, xb), clear: false })
+  }
+  /** Marca las que superan al azar, ya con todas las comparaciones hechas. */
+  judged(): Compare[] {
+    const real = beatsChance(this.found, (c) => c.p)
+    return this.found.map((c) => ({ ...c, clear: real.has(c) }))
   }
 }
 
@@ -186,7 +196,7 @@ export function crossesFor(s: Substance, input: CrossInput): Crosses {
     sleepSplit(c, nights, (n) => bedMg(n) >= CAFFEINE_ON_MG, `noches con ${CAFFEINE_ON_MG} mg o más de cafeína al acostarte`, `≥ ${CAFFEINE_ON_MG} mg`, `< ${CAFFEINE_ON_MG} mg`, 'caf-bed')
     const scored = nights.filter((n) => n.score !== null)
     const rho = scored.length >= 10 ? spearman(scored.map(bedMg), scored.map((n) => n.score!)) : null
-    if (rho !== null) trend = { label: 'cafeína al acostarte frente a la puntuación de sueño', rho, n: scored.length }
+    if (rho !== null) trend = { label: 'cafeína al acostarte frente a la puntuación de sueño', rho, n: scored.length, clear: corrP(rho, scored.length) < 0.05 }
     const startMg = (w: Workout) => caffeineActive(input.logs, ms(w.started_at))
     workoutSplit(c, ws, (w) => startMg(w) >= CAFFEINE_ON_MG, `entrenos con ${CAFFEINE_ON_MG} mg o más de cafeína activa al empezar`, 'con café', 'sin café', 'caf-train')
   }
@@ -196,7 +206,7 @@ export function crossesFor(s: Substance, input: CrossInput): Crosses {
     sleepSplit(c, nights, (n) => evening(n) > 0, 'noches con alcohol en las 8 h antes de acostarte', 'con alcohol', 'sin', 'alc-night')
     const withG = nights.filter((n) => n.hrv !== null && evening(n) > 0)
     const rho = withG.length >= 8 ? spearman(withG.map(evening), withG.map((n) => n.hrv!)) : null
-    if (rho !== null) trend = { label: 'gramos de alcohol frente a la VFC de esa noche (solo noches con alcohol)', rho, n: withG.length }
+    if (rho !== null) trend = { label: 'gramos de alcohol frente a la VFC de esa noche (solo noches con alcohol)', rho, n: withG.length, clear: corrP(rho, withG.length) < 0.05 }
     const nightBy = new Map(nights.map((n) => [n.date, n]))
     const afterDrinks = (w: Workout) => {
       const n = nightBy.get(localDateOf(w.started_at) ?? '')
@@ -231,7 +241,7 @@ export function crossesFor(s: Substance, input: CrossInput): Crosses {
 
   if (s === 'supplement') supplementCrosses(c, input, nights)
 
-  return { found: c.found, missing: c.missing, trend }
+  return { found: c.judged(), missing: c.missing, trend }
 }
 
 /** Volumen de una sesión de fuerza: suma de repeticiones × kilos. */
@@ -310,18 +320,19 @@ export const FACT_KEY: Record<Substance, string> = { caffeine: 'caffeine', alcoh
 
 /**
  * Lo que se mueve con la sustancia en la tabla diaria (sueño, salud, entreno, ánimo, ordenador…), el mismo día o al
- * siguiente, con el motor de Relaciones: solo lo que se repite en las dos mitades del periodo y con un efecto en el
- * mismo sentido. De cada variable, el desfase más fuerte; de más a menos fuerte.
+ * siguiente, con el motor de Relaciones: solo lo que se repite en las dos mitades del periodo, con un efecto en el
+ * mismo sentido y que supera al azar contando todas las variables miradas. De cada variable, el desfase más fuerte; de más a menos fuerte.
  */
 export function driverRelations(days: readonly FactDay[], vars: readonly FactVar[], driver: string, max = 6): { rel: Relation; target: FactVar }[] {
   const d = vars.find((v) => v.key === driver)
   if (!d) return []
   const out: { rel: Relation; target: FactVar }[] = []
-  for (const t of vars) {
-    if (t.group === d.group) continue
-    const ok = ([0, 1] as const)
-      .map((lag) => relate(days, driver, t.key, lag))
-      .filter((r): r is Relation => r !== null && r.stable && Math.abs(r.rho) >= MIN_RHO && Math.abs(r.diff) > 1e-9 && Math.sign(r.diff) === Math.sign(r.rho))
+  const looked = vars
+    .filter((t) => t.group !== d.group)
+    .map((t) => ({ t, rels: ([0, 1] as const).map((lag) => relate(days, driver, t.key, lag)).filter((r): r is Relation => r !== null) }))
+  const good = credible(looked.flatMap((l) => l.rels))
+  for (const { t, rels } of looked) {
+    const ok = rels.filter((r) => good.has(r))
     if (ok.length) out.push({ rel: ok.reduce((a, b) => (Math.abs(b.rho) > Math.abs(a.rho) ? b : a)), target: t })
   }
   return out.sort((a, b) => Math.abs(b.rel.rho) - Math.abs(a.rel.rho)).slice(0, max)
@@ -342,8 +353,8 @@ export function fmtCross(x: number, f: Fmt, unit: string): string {
   return unit ? `${v} ${unit}` : v
 }
 
-/** ¿Sale mejor, peor o neutro el grupo «a»? Solo cuenta si el efecto pasa de leve. */
+/** ¿Sale mejor, peor o neutro el grupo «a»? Solo cuenta si el efecto pasa de leve y supera al azar. */
 export function crossTone(c: Compare): 'good' | 'bad' | 'neutral' {
-  if (c.better === 0 || Math.abs(c.d) < 0.2) return 'neutral'
+  if (c.better === 0 || !c.clear || Math.abs(c.d) < 0.2) return 'neutral'
   return (c.a.mean - c.b.mean) * c.better > 0 ? 'good' : 'bad'
 }

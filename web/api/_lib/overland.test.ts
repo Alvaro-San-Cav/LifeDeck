@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { ALERT_COOLDOWN_MS, ALERT_FRESH_MS, handleLocation, nearPlaces, parseOverland, sha256Hex, type LocationRow } from './overland.ts'
+import { ALERT_COOLDOWN_MS, ALERT_FRESH_MS, handleLocation, nearPlaces, parseOverland, sha256Hex, thinStill, type LocationRow } from './overland.ts'
 
 const NOW = Date.parse('2026-11-16T12:00:00Z')
 const feat = (lon: number, lat: number, props: Record<string, unknown> = {}) => ({
@@ -33,6 +33,20 @@ describe('parseOverland', () => {
     expect(parseOverland({ locations: [feat(1, 1), feat(2, 2)] }, 'u', NOW)).toHaveLength(1)
     expect(parseOverland(null, 'u')).toEqual([])
     expect(parseOverland({ locations: 'x' }, 'u')).toEqual([])
+  })
+})
+
+describe('thinStill', () => {
+  const p = (s: number, o: Partial<LocationRow> = {}): LocationRow => ({ user_id: 'u', t: new Date(NOW + s * 1000).toISOString(), lat: 40.4, lon: -3.7, acc: 10, alt: null, speed: 0, motion: 'stationary', battery: null, ...o })
+  const secs = (rows: LocationRow[]) => thinStill(rows).map((r) => (Date.parse(r.t) - NOW) / 1000)
+  it('en reposo deja uno cada 10 s, y el último del lote', () => {
+    expect(secs(Array.from({ length: 25 }, (_, i) => p(i)))).toEqual([0, 10, 20, 24])
+  })
+  it('no quita nada de lo que se mueve o no se sabe', () => {
+    expect(secs([p(0), p(1, { motion: 'walking' }), p(2, { speed: 1.4 }), p(3, { motion: null }), p(4, { lat: 40.4001 }), p(5)])).toEqual([0, 1, 2, 3, 4, 5])
+  })
+  it('ordena el lote antes de aligerar', () => {
+    expect(secs([p(12), p(0), p(5), p(10)])).toEqual([0, 10, 12])
   })
 })
 

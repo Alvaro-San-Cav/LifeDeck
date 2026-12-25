@@ -28,6 +28,8 @@ import {
   atTime,
   bacAt,
   byDay,
+  BAC_ELIM_RANGE,
+  CAFFEINE_HALF_LIFE_RANGE_H,
   caffeineActive,
   caffeineBedTone,
   caffeineCurve,
@@ -491,6 +493,7 @@ function CaffeinePanel({ logs, now, bed, bedMg }: { logs: IntakeLog[]; now: numb
   const curve = useMemo(() => caffeineCurve(logs, from, to), [logs, from, to])
   const active = caffeineActive(logs, now)
   const tone = caffeineBedTone(bedMg)
+  const [fast, slow] = CAFFEINE_HALF_LIFE_RANGE_H.map((h) => caffeineActive(logs, bed, h))
   const cutoff = caffeineCutoff(logs, now, bed)
   const W = 320
   const HGT = 96
@@ -521,7 +524,8 @@ function CaffeinePanel({ logs, now, bed, bedMg }: { logs: IntakeLog[]; now: numb
         </figcaption>
       </figure>
       <p className="text-[13px]">
-        Al acostarte ({fmtClock(bed)}) te quedarán <span className={cx('tabular', TONE[tone])}>{fmtMg(bedMg)}</span>. {verdict}
+        Al acostarte ({fmtClock(bed)}) te quedarán unos <span className={cx('tabular', TONE[tone])}>{fmtMg(bedMg)}</span>
+        {bedMg >= 5 && ` (entre ${fmtMg(fast)} y ${fmtMg(slow)}, según lo rápido que la elimines)`}. {verdict}
       </p>
       <p className="text-[12px] text-muted">
         {cutoff === null
@@ -529,7 +533,7 @@ function CaffeinePanel({ logs, now, bed, bedMg }: { logs: IntakeLog[]; now: numb
           : cutoff >= bed
             ? 'Hoy aún cabe un café a cualquier hora.'
             : `Último café sin que afecte: antes de las ${fmtClock(cutoff)}.`}{' '}
-        Cálculo con una vida media de 5 h; cada persona la elimina a su ritmo.
+        Cálculo con una vida media de 5 h; en la gente va de 3 a 7.
       </p>
     </Panel>
   )
@@ -821,16 +825,17 @@ function AlcoholPanel({
   weightFailed: boolean
 }) {
   const week = logs.filter((l) => l.substance === 'alcohol' && now - Date.parse(l.taken_at) < 7 * 24 * H && Date.parse(l.taken_at) <= now).reduce((a, l) => a + l.amount, 0)
-  const zero = soberAt(logs, now, body)
+  const [late, soon] = BAC_ELIM_RANGE.map((e) => soberAt(logs, now, body, e))
   return (
     <Panel title="Alcohol estimado" right={<span className="text-[11px] text-subtle tabular">7 días: {fmtUbe(week)}</span>}>
       {!(body.weightKg > 0) ? (
         <p className="text-[13px] text-muted">
           {weightFailed ? 'No se pudo cargar tu peso: sin él no se puede estimar el alcohol en sangre.' : 'Apunta tu peso en Entreno para estimar el alcohol en sangre.'}
         </p>
-      ) : bac > 0 && zero !== null ? (
+      ) : late !== null ? (
         <p className="text-[13px]">
-          Ahora ≈ <span className="tabular text-danger">{fmtBac(bac)}</span> en sangre. A cero hacia las <span className="tabular">{fmtClock(zero)}</span>.
+          Ahora ≈ <span className="tabular text-danger">{fmtBac(bac)}</span> en sangre.{' '}
+          {soon !== null ? `A cero entre las ${fmtClock(soon)} y las ${fmtClock(late)}, según lo rápido que lo elimines.` : `Puede quedarte algo hasta las ${fmtClock(late)}.`}
         </p>
       ) : (
         <p className="text-[13px]">Ahora ≈ {fmtBac(0)}: no queda alcohol de lo apuntado.</p>

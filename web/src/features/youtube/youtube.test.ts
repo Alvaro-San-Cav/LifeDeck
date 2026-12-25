@@ -173,7 +173,7 @@ describe('relación con el sueño', () => {
 
   it('sin datos suficientes no da cifras', () => {
     const r = sleepLink(estimate([w(at(2026, 11, 1, 12), 'long01'), w(at(2026, 11, 5, 12), 'long01')], info), [log('2026-11-03', 23)], '23:30')
-    expect(r).toEqual({ withN: 0, withoutN: 1, bedLater: null, asleepLess: null })
+    expect(r).toEqual({ withN: 0, withoutN: 1, bedLater: null, asleepLess: null, bedClear: false, sleepClear: false })
   })
 })
 

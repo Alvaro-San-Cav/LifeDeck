@@ -74,6 +74,13 @@ describe('plan por tipo de entreno', () => {
     expect(str.note).toMatch(/la carrera de ayer ya las cargó/)
   })
 
+  it('volviendo a correr tras un mes largo: nada de series aunque el cuerpo esté fresco', () => {
+    const ws = [...OLD, easyRun('2026-11-28')]
+    const run = trainingPlan(ws, '2026-12-01', 'push', loadStatus(ws, '2026-12-01')).find((p) => p.kind === 'run')!
+    expect(run.level).toBe('normal')
+    expect(run.note).toMatch(/vuelves tras 51 días sin correr/i)
+  })
+
   it('solo salen los tipos entrenados en 28 días', () => {
     const ws = [lift('2026-11-28', ['chest'])]
     expect(trainingPlan(ws, '2026-12-01', 'normal', loadStatus(ws, '2026-12-01')).map((p) => p.kind)).toEqual(['strength'])

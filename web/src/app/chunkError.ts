@@ -1,9 +1,10 @@
 /**
  * Errores al cargar un trozo de código diferido (`lazy(() => import(...))`). Pasa sobre todo en la
  * PWA tras desplegar: la página abierta pide un chunk con el hash antiguo, que ya no existe.
- * Cada motor lo redacta distinto (Chrome, Safari, Firefox, Vite).
+ * Cada motor lo redacta distinto (Chrome, Safari, Firefox, Vite). El del tipo MIME sale cuando el servidor contesta
+ * a ese chunk con index.html (la regla de vercel.json para las rutas de la app).
  */
-const CHUNK_ERROR = /dynamically imported module|importing a module script failed|error loading dynamically imported module|failed to fetch dynamically|loading (css )?chunk [\w-]+ failed|unable to preload css/i
+const CHUNK_ERROR = /dynamically imported module|importing a module script failed|error loading dynamically imported module|failed to fetch dynamically|loading (css )?chunk [\w-]+ failed|unable to preload css|is not a valid javascript mime type/i
 
 export function isChunkLoadError(error: unknown): boolean {
   if (!error) return false

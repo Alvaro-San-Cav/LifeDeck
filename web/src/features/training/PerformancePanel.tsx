@@ -10,6 +10,7 @@ import type { ISODate, Workout } from '../../types/db'
 import { formatNum, formatPace, formatSigned } from './logic'
 import {
   DISTANCES,
+  LONG_RUN_KM,
   EFFECT_LABEL,
   currentVdot,
   dynamicChange,
@@ -44,9 +45,9 @@ const ZONE_COLORS = [
 const TONE_CLS: Record<Tone, string> = { good: 'text-success', ok: 'text-warning', poor: 'text-danger' }
 const BAND: Record<LoadBand, { label: string; cls: string; copy: string }> = {
   low: { label: 'BAJA', cls: 'text-warning', copy: 'Entrenas menos que tu media del último mes: buen momento para subir poco a poco.' },
-  ok: { label: 'ÓPTIMA', cls: 'text-success', copy: 'Carga en la zona con menos lesiones (0,8–1,3).' },
+  ok: { label: 'ESTABLE', cls: 'text-success', copy: 'Esta semana entrenas parecido a tu media del último mes.' },
   high: { label: 'ALTA', cls: 'text-warning', copy: 'Subida rápida de carga: vigila el cansancio y no añadas más esta semana.' },
-  danger: { label: 'MUY ALTA', cls: 'text-danger', copy: 'Más de 1,5× tu media: riesgo de lesión claramente mayor. Mete días suaves.' },
+  danger: { label: 'MUY ALTA', cls: 'text-danger', copy: 'Más de 1,5× tu media del último mes: es un salto grande. Mete días suaves.' },
 }
 
 type DailyVo2 = { date: string; vo2max: number | null; fitness_age: number | null }
@@ -213,8 +214,10 @@ export function PerformancePanel({
   const vo2Level = vo2Now && age !== null && profile.sex ? level(vo2Now, age, profile.sex) : null
   const vo2Ago = vo2.find((p) => p.date >= addDays(today, -90))
   const vo2Delta = lastVo2 && vo2Ago && vo2Ago !== lastVo2 ? lastVo2.value - vo2Ago.value : null
-  const preds = vdot ? predictions(vdot.vdot) : []
-  const paces = vdot ? trainingPaces(vdot.vdot) : null
+  const preds = vdot?.solid ? predictions(vdot.vdot, vdot.longestKm) : []
+  // Distancias sin fondo suficiente: se dice qué falta en vez de inventar un tiempo.
+  const far = vdot?.solid ? DISTANCES.filter((d) => vdot.longestKm < (LONG_RUN_KM[d.key] ?? 0)) : []
+  const paces = vdot?.solid ? trainingPaces(vdot.vdot) : null
   const thisWeek = weeks[weeks.length - 1]
   const prev3 = weeks.slice(-4, -1)
   const prevAvg = prev3.reduce((s, w) => s + w.km, 0) / (prev3.length || 1)
@@ -296,8 +299,19 @@ export function PerformancePanel({
                 />
               )
             })}
+            {far.map((d) => (
+              <Row key={d.key} k={d.label} sub={`Sale cuando hagas una tirada de ${LONG_RUN_KM[d.key]} km o más`} v="—" cls="text-subtle" />
+            ))}
           </ul>
-          <p className="text-[11px] text-subtle">Con entrenamiento específico para la distancia. En maratón suele salir optimista si haces poco volumen.</p>
+          {vdot.solid ? (
+            <p className="text-[11px] text-subtle">
+              Sale de tu mejor esfuerzo de los últimos 90 días, para un día bueno, en llano y sin calor. Tu tirada más larga: {fmt(vdot.longestKm, 0)} km.
+            </p>
+          ) : (
+            <p className="text-[13px] text-muted">
+              En los últimos 90 días solo hay rodajes suaves, y de ahí no sale una marca. Corre 3 km o más a tope y aparecerán aquí.
+            </p>
+          )}
         </Panel>
       )}
 
@@ -358,12 +372,16 @@ export function PerformancePanel({
           </div>
         </div>
         <p className="text-[13px] text-muted">
-          {load.band ? BAND[load.band].copy : 'Hacen falta unas 3 semanas con carga registrada para calcular el ratio.'}
+          {load.band
+            ? BAND[load.band].copy
+            : load.comeback
+              ? `Vuelves tras ${load.comeback.gapDays} días sin entrenar: durante 3 semanas no hay media con la que compararte. Sube poco a poco.`
+              : 'Hacen falta unas 3 semanas con carga registrada para calcular el ratio.'}
         </p>
         <Bars values={load.weeks.map((w) => w.load)} labels={load.weeks.map((w) => shortDate(w.week))} unit="carga" />
         <p className="text-[11px] text-subtle">
-          Carga de Garmin por sesión (o, si falta, minutos por zona de FC × 1–5). Ratio = 7 días ÷ media semanal de 28 días; 0,8–1,3 es la zona con
-          menos lesiones (Gabbett 2016). Incluye todos los deportes.
+          Carga de Garmin por sesión (o, si falta, minutos por zona de FC × 1–5). Ratio = 7 días ÷ media semanal de 28 días; por debajo de 1,3 la
+          subida es suave. Sirve para ver saltos de carga, no para predecir lesiones. Incluye todos los deportes.
         </p>
       </Panel>
 

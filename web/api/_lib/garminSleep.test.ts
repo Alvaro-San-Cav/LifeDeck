@@ -63,10 +63,10 @@ describe('garmin sleep', () => {
     expect(c).toHaveLength(3)
   })
 
-  it('rango: 60 días la primera vez, luego desde la última sync - 2 días', () => {
+  it('rango: 60 días la primera vez, luego desde la última sync - 7 días', () => {
     const now = Date.parse('2026-11-15T10:00:00Z')
     expect(sleepRange(false, null, now)).toEqual({ start: '2026-09-16', end: '2026-11-16' })
-    expect(sleepRange(true, '2026-11-14T08:00:00Z', now)).toEqual({ start: '2026-11-12', end: '2026-11-16' })
+    expect(sleepRange(true, '2026-11-14T08:00:00Z', now)).toEqual({ start: '2026-11-07', end: '2026-11-16' })
   })
 
   it('si el rango falla, pide noche a noche los últimos días', async () => {

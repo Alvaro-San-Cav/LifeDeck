@@ -58,7 +58,7 @@ flowchart LR
 | Interfaz | React 19, Vite, TypeScript, Tailwind 4, TanStack Query, React Router 7, Leaflet | `web/src` |
 | PWA | `vite-plugin-pwa` (injectManifest), service worker propio con Web Push | `web/src/sw.ts` |
 | API | Vercel Functions (Node), lógica pura en `_lib` con tests | `web/api` |
-| Datos | Supabase Postgres, 71 migraciones SQL, RLS en todas las tablas | `supabase/migrations` |
+| Datos | Supabase Postgres, 72 migraciones SQL, RLS en todas las tablas | `supabase/migrations` |
 | Trabajos programados | `pg_cron` → `pg_net` → Edge Functions (Deno) o endpoints `?op=cron` | `supabase/functions` |
 | IA | Claude (Anthropic SDK) para la captura rápida por texto/voz e informes | `web/api/_lib/capture.ts` |
 | Satélites | Widget Scriptable, skin Rainmeter, agente PowerShell de uso del PC | `scriptable/`, `rainmeter/`, `agent/` |
@@ -77,6 +77,9 @@ flowchart LR
   relaciones busca qué variables se mueven juntas (ver [relations.md](relations.md)).
 - **Confirmación antes de escribir.** La captura con IA propone acciones y nada se guarda hasta que el usuario
   lo confirma (ver [capture.md](capture.md)).
+- **Ubicación sin repetidos.** Overland manda un punto por segundo también en reposo: al entrar se deja uno cada
+  10 s (`thinStill` en `web/api/_lib/overland.ts`). El detalle antiguo se guarda en el PC, cifrado, con
+  `agent/archive_locations.py`, que después puede aligerar la base (`thin`, migración 0072).
 - **Móvil primero.** Barra inferior con botón central en móvil; en escritorio las mismas rutas pasan a una
   barra lateral.
 

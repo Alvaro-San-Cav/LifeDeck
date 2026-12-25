@@ -5,7 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { isSupabaseConfigured, supabase } from '../../lib/supabase'
 import type { ApiToken, FinanceCategory, FinanceEntry, FinanceSnapshot } from '../../types/db'
 import { generateToken, sha256Hex } from '../widget/token'
-import type { CategoryHint, EntryInput, HistoryRow } from './logic'
+import { FORECAST_MONTHS, pastMonths, type CategoryHint, type EntryInput, type HistoryRow, type PastMonth } from './logic'
 
 export const financeKeys = {
   all: ['finance'] as const,
@@ -13,6 +13,7 @@ export const financeKeys = {
   categories: ['finance', 'categories'] as const,
   snapshots: ['finance', 'snapshots'] as const,
   history: ['finance', 'history'] as const,
+  past: (m: string) => ['finance', 'past', m] as const,
   month: (m: string) => ['finance', 'month', m] as const,
   token: ['finance', 'token'] as const,
   hints: ['finance', 'hints'] as const,
@@ -132,6 +133,29 @@ export function useFinanceHistory() {
         .limit(24)
       if (error) throw error
       return (data ?? []) as unknown as HistoryRow[]
+    },
+  })
+}
+
+/**
+ * Meses cerrados anteriores a `fiscal` reducidos a días e importes, para prever el gasto. Baja sus movimientos (hasta
+ * 40 KB por mes), pero un mes cerrado no cambia: se pide como mucho una vez al día.
+ */
+export function usePastMonths(fiscal: string) {
+  return useQuery({
+    queryKey: financeKeys.past(fiscal),
+    enabled: isSupabaseConfigured,
+    staleTime: 24 * 3_600_000,
+    gcTime: 24 * 3_600_000,
+    queryFn: async (): Promise<PastMonth[]> => {
+      const { data, error } = await supabase
+        .from('finance_snapshots')
+        .select('month, data')
+        .lt('month', fiscal)
+        .order('month', { ascending: false })
+        .limit(FORECAST_MONTHS)
+      if (error) throw error
+      return pastMonths((data ?? []) as { month: string; data: Record<string, unknown> }[])
     },
   })
 }

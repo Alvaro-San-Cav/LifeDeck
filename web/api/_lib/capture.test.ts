@@ -8,6 +8,28 @@ const HABITS: CaptureHabit[] = [
 const base = { day: 'today', date: null, time: null, end_time: null, bed: null, wake: null, minutes: null, km: null, place: null, substance: null, kind: null, count: null, habit_id: null, goal_id: null, mode: null, value: null, amount: null, category: null, mood: null, text: null, contact: null, name: null, relation: null, field: null, month: null, dom: null, year: null }
 
 describe('sanitizeCapture', () => {
+  it('una fecha fuera del último mes no se apunta hoy: va a «Sin apuntar»', () => {
+    const r = sanitizeCapture(
+      {
+        actions: [
+          { ...base, type: 'weight', value: 82, date: '2026-11-01' },
+          { ...base, type: 'money', kind: 'gasto', amount: 120, text: 'Dentista', date: '2026-10-10' },
+          { ...base, type: 'workout', kind: 'run', km: 10, text: 'Carrera', date: '2026-11-15' },
+          { ...base, type: 'sleep', bed: '23:00', wake: '07:00', date: '2026-10-01' },
+          { ...base, type: 'event', text: 'Cena', date: '2026-12-24' },
+          { ...base, type: 'money', kind: 'gasto', amount: 7.5 },
+          { ...base, type: 'weight', value: 81, date: '2026-12-01' },
+        ],
+        unparsed: null,
+      },
+      HABITS,
+      [],
+      { today: '2026-12-25' },
+    )
+    expect(r.actions).toEqual([{ type: 'weight', date: '2026-12-01', kg: 81 }])
+    expect(r.unparsed).toBe('82 kg 2026-11-01 · Dentista 120 € 2026-10-10 · Carrera 2026-11-15 · sueño 2026-10-01 · Cena · 7,5 €')
+  })
+
   it('se queda con lo que cuadra y descarta lo inventado', () => {
     const r = sanitizeCapture(
       {
@@ -115,7 +137,8 @@ describe('sanitizeCapture · contactos y contexto', () => {
       { type: 'contact_log', day: 'today', contact_id: null, contact_name: 'Nadie', text: null, choices: [] },
       { type: 'context_note', text: 'Teletrabajas los viernes' },
     ])
-    expect(r.unparsed).toBeNull()
+    // Lo dicho que no vale no se calla.
+    expect(r.unparsed).toBe('Marta López: 3/13 · Mamá: no-es-email')
   })
 
   it('«Óscar vive en el 3º B»: si hay varios Óscar, pregunta; si hay uno, es ese', () => {

@@ -59,12 +59,29 @@ function std(values: readonly number[]): number | null {
   return Math.sqrt(values.reduce((s, v) => s + (v - mean) ** 2, 0) / values.length)
 }
 
-/** Minutos dormido: Garmin si lo hay; si no, tiempo en cama × 0,9 (eficiencia típica). */
-export function asleepMin(log: SleepLog): number | null {
+/** Parte de la noche que se duerme de media en la gente; se usa si aún no hay noches tuyas con reloj. */
+export const TYPICAL_EFFICIENCY = 0.9
+
+/** Tu parte dormida de la noche: mediana de tus noches con reloj (mín. 3); si no las hay, la típica. */
+export function efficiencyOf(logs: readonly SleepLog[]): number {
+  const r: number[] = []
+  for (const l of logs) {
+    const total = l.garmin?.total_s ?? 0
+    const inBed = nightDurationMin(l)
+    if (total > 0 && inBed) r.push(Math.min(1, total / 60 / inBed))
+  }
+  if (r.length < 3) return TYPICAL_EFFICIENCY
+  r.sort((a, b) => a - b)
+  const m = r.length >> 1
+  return r.length % 2 ? r[m] : (r[m - 1] + r[m]) / 2
+}
+
+/** Minutos dormido: Garmin si lo hay; si no, el tiempo entre acostarse y levantarse × `efficiency` (ver efficiencyOf). */
+export function asleepMin(log: SleepLog, efficiency = TYPICAL_EFFICIENCY): number | null {
   const total = log.garmin?.total_s ?? 0
   if (total > 0) return Math.round(total / 60)
   const inBed = nightDurationMin(log)
-  return inBed === null ? null : Math.round(inBed * 0.9)
+  return inBed === null ? null : Math.round(inBed * efficiency)
 }
 
 /** Día de la semana (0 = domingo) de una fecha 'YYYY-MM-DD'. */
@@ -115,7 +132,8 @@ export function regularity(recent: readonly SleepLog[], long: readonly SleepLog[
   const beds = complete.map((l) => minutesOfDay(l.bed_at!))
   const wakes = complete.map((l) => minutesOfDay(l.wake_at!))
   const durs = complete.map((l) => nightDurationMin(l)).filter((d): d is number => d !== null)
-  const asleep = recent.map(asleepMin).filter((d): d is number => d !== null)
+  const eff = efficiencyOf(long)
+  const asleep = recent.map((l) => asleepMin(l, eff)).filter((d): d is number => d !== null)
   const round = (n: number | null) => (n === null ? null : Math.round(n))
   return {
     nights: complete.length,

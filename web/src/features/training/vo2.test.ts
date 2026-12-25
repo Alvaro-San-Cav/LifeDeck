@@ -10,7 +10,6 @@ import {
   kgForTarget,
   level,
   maxHr,
-  metsGain,
   nextLevel,
   thresholds,
   vo2AtWeight,
@@ -64,7 +63,6 @@ describe('peso, FC y salud', () => {
   })
 
   it('MET y riesgo; rango de FC', () => {
-    expect(metsGain(3.5)).toEqual({ mets: 1, riskPct: 13 })
     expect(hrRange(190, 0.9, 0.95)).toEqual([171, 181])
   })
 })

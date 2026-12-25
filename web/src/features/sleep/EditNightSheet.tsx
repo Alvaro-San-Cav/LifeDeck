@@ -30,8 +30,9 @@ export function EditNightSheet({
   onClose: () => void
 }) {
   if (!open) return null
-  // Montar el formulario sólo al abrir: el estado inicial sale del log actual.
-  return <EditNightForm key={`${date}-${log?.updated_at ?? ''}`} date={date} log={log} onClose={onClose} />
+  // Montar el formulario sólo al abrir: el estado inicial sale del log actual. La clave es solo la noche: con la hora de
+  // la última edición se volvía a montar al guardar (cambio optimista) y se perdía lo escrito si fallaba.
+  return <EditNightForm key={date} date={date} log={log} onClose={onClose} />
 }
 
 function EditNightForm({ date, log, onClose }: { date: string; log: SleepLog | undefined; onClose: () => void }) {
@@ -61,8 +62,8 @@ function EditNightForm({ date, log, onClose }: { date: string; log: SleepLog | u
     // y reescribiría las de Garmin recortadas al minuto.
     if (bed !== initialBed) patch.bed_at = bedAt
     if (wake !== initialWake) patch.wake_at = wakeAt
-    update.mutate({ date, patch })
-    onClose()
+    // Se cierra al guardar: si falla, lo escrito sigue aquí para reintentar.
+    update.mutate({ date, patch }, { onSuccess: onClose })
   }
 
   return (
@@ -71,12 +72,17 @@ function EditNightForm({ date, log, onClose }: { date: string; log: SleepLog | u
       onClose={onClose}
       title={`Noche del ${formatDayEs(date)}`}
       action={
-        <Button variant="ghost" className="min-h-11 px-3" onClick={save} disabled={invalid}>
-          Guardar
+        <Button variant="ghost" className="min-h-11 px-3" onClick={save} disabled={invalid || update.isPending}>
+          {update.isPending ? 'Guardando…' : 'Guardar'}
         </Button>
       }
     >
       <div className="flex flex-col gap-4">
+        {update.isError && (
+          <p role="alert" className="px-1 text-[13px] text-danger">
+            No se pudo guardar. Inténtalo de nuevo.
+          </p>
+        )}
         <div className="grid grid-cols-2 gap-3">
           <Input label="Me acosté" type="time" value={bed} onChange={(e) => setBed(e.target.value)} />
           <Input label="Me levanté" type="time" value={wake} onChange={(e) => setWake(e.target.value)} />

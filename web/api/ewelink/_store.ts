@@ -107,7 +107,7 @@ export function supabaseEwelinkStore(db: SupabaseClient): EwelinkStore {
       return ((data ?? []) as { user_id: string }[]).map((r) => r.user_id)
     },
     async homes() {
-      const { data, error } = await db.from('places').select('user_id, lat, lon, created_at').eq('kind', 'casa').order('created_at', { ascending: true })
+      const { data, error } = await db.from('places').select('user_id, lat, lon, created_at').eq('kind', 'casa').is('contact_id', null).order('created_at', { ascending: true })
       if (error) throw error
       const out = new Map<string, Home>()
       for (const r of (data ?? []) as { user_id: string; lat: number; lon: number }[]) {
