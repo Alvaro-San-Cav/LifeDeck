@@ -32,8 +32,9 @@ describe('useImportPlays', () => {
   it('tras guardar borra las filas de la sync que eran la misma escucha (played_at con milisegundos)', async () => {
     const calls: [string, ...unknown[]][] = []
     const synced = [
-      { id: 11, played_at: '2026-10-03T18:23:41.912Z', track_id: 'idA', track: 'Song A' }, // gemela de la importada
-      { id: 12, played_at: '2026-10-03T18:40:02.500Z', track_id: 'idC', track: 'Song C' }, // la exportación no la trae
+      { id: 11, played_at: '2026-10-03T18:23:41.912Z', track_id: 'idA', track: 'Song A', source: 'api' }, // gemela de la importada
+      { id: 12, played_at: '2026-10-03T18:40:02.500Z', track_id: 'idC', track: 'Song C', source: 'api' }, // la exportación no la trae
+      { id: 13, played_at: '2026-10-03T18:50:00.000Z', track_id: null, track: 'Song D', source: 'import' }, // «Datos de la cuenta»: la misma escucha, al minuto
     ]
     from.mockImplementation(() => {
       let mode: 'select' | 'delete' | null = null
@@ -57,17 +58,16 @@ describe('useImportPlays', () => {
 
     const names = calls.map((c) => c[0])
     expect(names.indexOf('upsert')).toBeLessThan(names.indexOf('delete.in')) // se borra después de guardar
-    expect(calls).toContainEqual(['eq', 'source', 'api'])
     // Tramo importado con margen: la gemela de la última fila tiene milisegundos posteriores.
     expect(calls).toContainEqual(['gte', 'played_at', '2026-10-03T18:22:11.000Z'])
     expect(calls).toContainEqual(['lte', 'played_at', '2026-10-03T18:51:40.000Z'])
-    expect(calls.filter((c) => c[0] === 'delete.in')).toEqual([['delete.in', 'id', [11]]])
+    expect(calls.filter((c) => c[0] === 'delete.in')).toEqual([['delete.in', 'id', [11, 13]]])
   })
 
   it('«Datos de la cuenta»: guarda la importada con el id y el álbum de la gemela que va a borrar', async () => {
     const calls: [string, ...unknown[]][] = []
     const synced = [
-      { id: 21, played_at: '2026-10-03T18:30:47.120Z', track_id: 'idB', track: 'Song B', album: 'Álbum B', duration_ms: 200000, context: 'spotify:playlist:x' },
+      { id: 21, played_at: '2026-10-03T18:30:47.120Z', track_id: 'idB', track: 'Song B', album: 'Álbum B', duration_ms: 200000, context: 'spotify:playlist:x', source: 'api' },
     ]
     from.mockImplementation(() => {
       let mode: 'select' | 'delete' | null = null
@@ -94,7 +94,7 @@ describe('useImportPlays', () => {
     // Se leen las filas de la sync antes de guardar (para heredar) y se borran después.
     expect(names.indexOf('select')).toBeLessThan(names.indexOf('upsert'))
     expect(names.indexOf('upsert')).toBeLessThan(names.indexOf('delete.in'))
-    expect(calls.find((c) => c[0] === 'select')?.[1]).toBe('id, played_at, track_id, track, album, duration_ms, context')
+    expect(calls.find((c) => c[0] === 'select')?.[1]).toBe('id, played_at, track_id, track, album, duration_ms, context, source')
     expect(calls.find((c) => c[0] === 'upsert')?.[1]).toEqual([
       { ...plays[0], track_id: 'idB', album: 'Álbum B', duration_ms: 200000, context: 'spotify:playlist:x' },
       plays[1],

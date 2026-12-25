@@ -67,6 +67,9 @@ export function SleepCard({
   const saveFailed = Boolean(logWake.error || logBed.error)
   // Si la fila ya tiene esa hora (siesta, noche partida, segundo toque) no se pisa en silencio: se abre la
   // edición de esa noche para corregirla a mano.
+  // Sin las noches cargadas no se sabe si ya había hora: los botones esperan.
+  const loading = logs.data === undefined
+  const unread = loading && logs.isError
   const onWake = () => (todayLog?.wake_at ? setEditDate(today) : logWake.mutate())
   const onBed = () => (bedLog?.bed_at ? setEditDate(bedRow) : logBed.mutate())
 
@@ -88,28 +91,40 @@ export function SleepCard({
             <span className="font-mono text-[15px] font-semibold tabular-nums">
               {timeOf(todayLog?.bed_at) || '--:--'} <span className="text-subtle">→</span> {timeOf(todayLog?.wake_at) || '--:--'}
             </span>
-            {saveFailed ? (
+            {unread ? (
+              <span role="alert" className="text-[12px] text-danger">
+                No se pudo cargar
+              </span>
+            ) : saveFailed ? (
               <span role="alert" className="text-[12px] text-danger">
                 No se guardó
               </span>
             ) : deviation ? (
               <span className={cx('font-mono text-[12px]', TONE[deviation.tone])}>{deviation.text}</span>
             ) : null}
-            {!saveFailed && !deviation && duration !== null && (
+            {!unread && !saveFailed && !deviation && duration !== null && (
               <span className="font-mono text-[12px] text-muted">{formatDuration(duration)}</span>
             )}
           </span>
         </button>
-        <Button
-          variant="primary"
-          className="min-h-11 shrink-0 px-3 text-[11px]"
-          onClick={() => (wakeFirst ? onWake() : onBed())}
-        >
-          {wakeFirst ? <Sun size={15} aria-hidden /> : <Moon size={15} aria-hidden />}
-          {wakeFirst ? 'Levantado' : 'A dormir'}
-        </Button>
+        {unread ? (
+          <Button variant="secondary" className="min-h-11 shrink-0 px-3 text-[11px]" onClick={() => void logs.refetch()}>
+            Reintentar
+          </Button>
+        ) : (
+          <Button
+            variant="primary"
+            className="min-h-11 shrink-0 px-3 text-[11px]"
+            disabled={loading}
+            onClick={() => (wakeFirst ? onWake() : onBed())}
+          >
+            {wakeFirst ? <Sun size={15} aria-hidden /> : <Moon size={15} aria-hidden />}
+            {wakeFirst ? 'Levantado' : 'A dormir'}
+          </Button>
+        )}
         <IconButton
           aria-label={wakeFirst ? 'Registrar que me voy a dormir' : 'Registrar que me he levantado'}
+          disabled={loading}
           onClick={() => (wakeFirst ? onBed() : onWake())}
         >
           {wakeFirst ? <Moon size={16} aria-hidden /> : <Sun size={16} aria-hidden />}
@@ -149,6 +164,7 @@ export function SleepCard({
         <Button
           variant={primary === 'wake' ? 'primary' : 'secondary'}
           className="min-h-14 flex-col gap-0.5 py-2"
+          disabled={loading}
           onClick={onWake}
         >
           <span className="flex items-center gap-1.5">
@@ -159,6 +175,7 @@ export function SleepCard({
         <Button
           variant={primary === 'bed' ? 'primary' : 'secondary'}
           className="min-h-14 flex-col gap-0.5 py-2"
+          disabled={loading}
           onClick={onBed}
         >
           <span className="flex items-center gap-1.5">
@@ -167,6 +184,11 @@ export function SleepCard({
           </span>
         </Button>
       </div>
+      {unread && (
+        <Button variant="secondary" onClick={() => void logs.refetch()}>
+          Reintentar
+        </Button>
+      )}
       {saveFailed && (
         <p role="alert" className="-mt-1 px-1 text-[13px] text-danger">
           No se pudo guardar la hora. Vuelve a intentarlo.

@@ -2,7 +2,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { isSupabaseConfigured, supabase } from '../../lib/supabase'
-import { localDayBounds, notCovered, timedSpan } from './analysis'
+import { localDay, localDayBounds, notCovered, replacedOnLastDay, timedSpan } from './analysis'
 import { cleanTitle, showOf } from './history'
 import type { NetflixEvent, NetflixView } from './types'
 
@@ -172,8 +172,17 @@ export function useImportViews() {
       // Solo los días locales que cubre: lo del día anterior y el siguiente sigue siendo del CSV simple.
       const span = timedSpan(uniq)
       if (span) {
-        const { error } = await db.from('netflix_views').delete().eq('timed', false).gte('started_at', span.from).lt('started_at', span.to)
+        // El último día va aparte, título a título: la exportación solo llega hasta su último visionado.
+        const lastFrom = localDayBounds(new Date(Date.parse(span.to) - 1).toISOString()).from
+        const { error } = await db.from('netflix_views').delete().eq('timed', false).gte('started_at', span.from).lt('started_at', lastFrom)
         if (error) throw error
+        const lastRows = await db.from('netflix_views').select('id, title').eq('timed', false).gte('started_at', lastFrom).lt('started_at', span.to)
+        if (lastRows.error) throw lastRows.error
+        const gone = replacedOnLastDay((lastRows.data ?? []) as unknown as { id: number; title: string }[], uniq, localDay(Date.parse(lastFrom)))
+        if (gone.length) {
+          const r = await db.from('netflix_views').delete().in('id', gone.map((x) => x.id))
+          if (r.error) throw r.error
+        }
       }
       if (!profile) return { views: uniq.length, events: 0, covered }
       await keepOnly(profile)

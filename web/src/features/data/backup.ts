@@ -41,7 +41,131 @@ export type BackupData = {
   finance_snapshots?: FinanceSnapshot[]
   finance_hints?: SyncedDoc[]
   portfolio_snapshots?: SyncedDoc[]
+} & Partial<Record<ExtraTable, Rec[]>>
+
+/**
+ * Resto de tablas que rellenas tú (contactos, libros, consumos…), en orden de dependencias. Todas van en la copia y se
+ * restauran igual: `cols` = lo que se guarda (sin user_id), `conflict` = clave del upsert, `key` = la misma clave sin
+ * user_id (duplicados), `refs` = columnas que apuntan a otra tabla de la copia («drop»: sin ella la fila no vale;
+ * «null»: se queda sin el enlace). Las copias antiguas no las traen (cuentan como vacías).
+ */
+export const EXTRA_TABLES = {
+  contacts: {
+    label: 'contactos',
+    cols: [
+      'id', 'name', 'relation', 'birth_month', 'birth_day', 'birth_year', 'phone', 'email', 'likes', 'dislikes', 'gifts',
+      'dates', 'notes', 'every_days', 'last_contact', 'circle', 'tags', 'via_id', 'via_label', 'work', 'study', 'partner',
+      'kids', 'pets', 'topics', 'address', 'created_at', 'updated_at',
+    ],
+    key: ['id'],
+    conflict: 'id',
+    required: ['id', 'name'],
+    refs: { via_id: ['contacts', 'null'] },
+  },
+  contact_logs: {
+    label: 'historial de contactos',
+    cols: ['id', 'contact_id', 'date', 'note', 'created_at'],
+    key: ['id'],
+    conflict: 'id',
+    required: ['id', 'contact_id', 'date'],
+    refs: { contact_id: ['contacts', 'drop'] },
+  },
+  places: {
+    label: 'lugares',
+    cols: ['id', 'name', 'kind', 'lat', 'lon', 'radius_m', 'private', 'contact_id', 'notify', 'created_at'],
+    key: ['id'],
+    conflict: 'id',
+    required: ['id', 'name', 'lat', 'lon'],
+    refs: { contact_id: ['contacts', 'null'] },
+  },
+  books: {
+    label: 'libros',
+    cols: [
+      'id', 'title', 'author', 'cover_url', 'ol_key', 'pages', 'status', 'current_page', 'started_on', 'finished_on',
+      'rating', 'note', 'created_at', 'updated_at',
+    ],
+    key: ['id'],
+    conflict: 'id',
+    required: ['id', 'title'],
+    refs: {},
+  },
+  book_progress: {
+    label: 'avance de lectura',
+    cols: ['book_id', 'date', 'page'],
+    key: ['book_id', 'date'],
+    conflict: 'book_id,date',
+    required: ['book_id', 'date', 'page'],
+    refs: { book_id: ['books', 'drop'] },
+  },
+  book_goals: {
+    label: 'retos de lectura',
+    cols: ['year', 'target'],
+    key: ['year'],
+    conflict: 'user_id,year',
+    required: ['year', 'target'],
+    refs: {},
+  },
+  intake_logs: {
+    label: 'consumos',
+    cols: ['id', 'substance', 'kind', 'amount', 'taken_at', 'created_at'],
+    key: ['id'],
+    conflict: 'id',
+    required: ['id', 'substance', 'kind', 'amount', 'taken_at'],
+    refs: {},
+  },
+  body_weights: {
+    label: 'pesos',
+    cols: ['date', 'weight_kg', 'body_fat', 'source'],
+    key: ['date'],
+    conflict: 'user_id,date',
+    required: ['date', 'weight_kg'],
+    refs: {},
+  },
+  agenda_tasks: {
+    label: 'tareas',
+    cols: ['id', 'title', 'notes', 'date', 'time', 'done_at', 'created_at'],
+    key: ['id'],
+    conflict: 'id',
+    required: ['id', 'title'],
+    refs: {},
+  },
+  user_context_notes: {
+    label: 'contexto para Claude',
+    cols: ['id', 'text', 'source', 'created_at', 'updated_at'],
+    key: ['id'],
+    conflict: 'id',
+    required: ['id', 'text'],
+    refs: {},
+  },
+  work_schedule: {
+    label: 'horario de trabajo',
+    cols: ['blocks', 'use_holidays', 'local', 'days_off', 'region', 'updated_at'],
+    key: [],
+    conflict: 'user_id',
+    required: [],
+    refs: {},
+  },
+  athlete_profile: {
+    label: 'perfil deportivo',
+    cols: ['sex', 'birth_date', 'height_cm', 'weight_kg', 'max_hr', 'vo2max_running', 'vo2max_cycling', 'lthr', 'updated_at'],
+    key: [],
+    conflict: 'user_id',
+    required: [],
+    refs: {},
+  },
+} as const satisfies Record<string, ExtraSpec>
+
+type ExtraSpec = {
+  label: string
+  cols: readonly string[]
+  key: readonly string[]
+  conflict: string
+  required: readonly string[]
+  refs: Record<string, readonly [string, 'drop' | 'null']>
 }
+export type ExtraTable = keyof typeof EXTRA_TABLES
+export const EXTRA_NAMES = Object.keys(EXTRA_TABLES) as ExtraTable[]
+const extraSpec = (t: ExtraTable): ExtraSpec => EXTRA_TABLES[t]
 
 /** Fila de un documento JSON por usuario (finance_hints, portfolio_snapshots). */
 export type SyncedDoc = { user_id?: string; data: Record<string, unknown>; updated_at?: string }
@@ -70,6 +194,8 @@ export type RestorePlan = {
   workouts: Record<string, unknown>[]
   /** Importados (Garmin/Strava): upsert por (user_id, source, external_id), sin id (no chocan con una re-sync). */
   imported_workouts: Record<string, unknown>[]
+  /** Contactos, libros, consumos… (EXTRA_TABLES), ya en orden de dependencias. */
+  extra: Record<ExtraTable, Record<string, unknown>[]>
 }
 
 export type BackupSummary = {
@@ -83,6 +209,8 @@ export type BackupSummary = {
   sleepLogs: number
   financeEntries: number
   workouts: number
+  /** Filas de cada tabla de EXTRA_TABLES. */
+  extra: Record<ExtraTable, number>
   /** Filas de resúmenes de PersAcc / Global-Position en la copia (no se restauran). */
   exportOnly: number
   /** Filas descartadas (huérfanas o duplicadas). */
@@ -128,7 +256,29 @@ const optRec = (v: unknown) => v === undefined || v === null || isRec(v)
 const FINANCE_KINDS = ['GASTO', 'INGRESO', 'INVERSION_AHORRO', 'TRASPASO_ENTRADA', 'TRASPASO_SALIDA']
 const WORKOUT_KINDS = ['run', 'strength', 'boxing', 'other']
 
-const CHECKS: Record<keyof BackupData, Check> = {
+/** Campos obligatorios de una tabla de EXTRA_TABLES (ids, fechas, números y textos). */
+function checkExtra(spec: ExtraSpec): Check {
+  return (r) => {
+    for (const f of spec.required) {
+      const v = r[f]
+      const ok =
+        f === 'id' || f.endsWith('_id')
+          ? uuid(v)
+          : f === 'date'
+            ? typeof v === 'string' && DATE_RE.test(v)
+            : f === 'taken_at'
+              ? typeof v === 'string' && !Number.isNaN(Date.parse(v))
+              : ['lat', 'lon', 'page', 'year', 'target', 'amount', 'weight_kg'].includes(f)
+                ? v !== null && v !== undefined && optNumeric(v)
+                : typeof v === 'string' && v.trim().length > 0
+      if (!ok) return f
+    }
+    return null
+  }
+}
+
+const CHECKS = {
+  ...(Object.fromEntries(EXTRA_NAMES.map((t) => [t, checkExtra(extraSpec(t))])) as Record<ExtraTable, Check>),
   profiles: (r) => need(optStr(r.timezone), 'timezone'),
   habits: (r) =>
     first(
@@ -231,9 +381,10 @@ const CHECKS: Record<keyof BackupData, Check> = {
   finance_snapshots: (r) => need(typeof r.month === 'string' && /^\d{4}-\d{2}$/.test(r.month) && optRec(r.data), 'month'),
   finance_hints: (r) => need(optRec(r.data), 'data'),
   portfolio_snapshots: (r) => need(optRec(r.data), 'data'),
-}
+} satisfies Record<keyof BackupData, Check>
 
 const TABLE_LABELS: Record<keyof BackupData, string> = {
+  ...(Object.fromEntries(EXTRA_NAMES.map((t) => [t, extraSpec(t).label])) as Record<ExtraTable, string>),
   profiles: 'perfil',
   habits: 'hábitos',
   habit_logs: 'registros',
@@ -307,20 +458,21 @@ export function parseBackup(text: string): ValidationResult {
 const COLUMNS = {
   habits: [
     'id', 'name', 'emoji', 'color', 'type', 'target_qty', 'unit', 'days_of_week', 'reminder_time',
-    'sort_order', 'archived', 'created_at',
+    'sort_order', 'archived', 'auto', 'auto_param', 'created_at',
   ],
-  habit_logs: ['id', 'habit_id', 'date', 'value', 'note', 'skipped', 'updated_at'],
+  habit_logs: ['id', 'habit_id', 'date', 'value', 'note', 'skipped', 'auto', 'updated_at'],
   goals: [
     'id', 'title', 'emoji', 'start_value', 'current_value', 'target_value', 'unit', 'start_date',
-    'deadline', 'completed_at', 'sort_order', 'archived', 'note', 'category', 'created_at',
+    'deadline', 'completed_at', 'sort_order', 'archived', 'note', 'category', 'auto', 'created_at',
   ],
   goal_entries: ['id', 'goal_id', 'date', 'value', 'delta', 'note', 'created_at'],
   journal_entries: ['id', 'date', 'mood', 'note', 'updated_at'],
-  sleep_logs: ['id', 'date', 'bed_at', 'wake_at', 'quality', 'note', 'updated_at'],
+  sleep_logs: ['id', 'date', 'bed_at', 'wake_at', 'quality', 'note', 'source', 'garmin', 'updated_at'],
   sleep_settings: [
     'target_wake', 'target_bed', 'target_hours', 'late_wake_alert', 'late_wake_grace_min',
     'bedtime_alert', 'evening_summary', 'evening_summary_time', 'stand_up_alert', 'stand_up_every_min',
-    'stand_up_start', 'stand_up_end', 'stand_up_days', 'stand_up_mode', 'updated_at',
+    'stand_up_start', 'stand_up_end', 'stand_up_days', 'stand_up_mode', 'air_alert', 'weekly_report',
+    'advice_alert', 'morning_brief', 'updated_at',
   ],
   finance_entries: [
     'id', 'date', 'kind', 'amount', 'concept', 'category', 'relevance', 'status', 'created_at', 'processed_at',
@@ -333,7 +485,7 @@ const COLUMNS = {
     'kind', 'source', 'external_id', 'title', 'started_at', 'duration_min', 'distance_km', 'avg_hr',
     'max_hr', 'calories', 'rpe', 'note', 'data', 'muscle_groups', 'created_at',
   ],
-} as const satisfies Record<keyof RestorePlan, readonly string[]>
+} as const satisfies Record<Exclude<keyof RestorePlan, 'extra'>, readonly string[]>
 
 /** Copia sólo columnas conocidas (sin user_id: lo pone auth.uid() por defecto) y omite las ausentes. */
 function pick(row: object, cols: readonly string[]): Rec {
@@ -352,6 +504,23 @@ function dedupe<T>(rows: T[], key: (r: T) => string): T[] {
     map.set(k, r)
   }
   return [...map.values()]
+}
+
+/** Filas de las EXTRA_TABLES listas para upsert: sin duplicados, sin huérfanas y sin enlaces a filas que no están. */
+function planExtra(d: BackupData): Record<ExtraTable, Rec[]> {
+  const out = {} as Record<ExtraTable, Rec[]>
+  const ids = (t: string) => new Set((d[t as ExtraTable] ?? []).map((r) => r.id))
+  for (const t of EXTRA_NAMES) {
+    const spec = extraSpec(t)
+    let rows = dedupe(d[t] ?? [], (r) => spec.key.map((k) => String(r[k])).join('|'))
+    for (const [col, [target, mode]] of Object.entries(spec.refs)) {
+      const known = ids(target)
+      if (mode === 'drop') rows = rows.filter((r) => known.has(r[col]))
+      else rows = rows.map((r) => (r[col] && !known.has(r[col]) ? { ...r, [col]: null } : r))
+    }
+    out[t] = rows.map((r) => pick(r, spec.cols))
+  }
+  return out
 }
 
 /**
@@ -387,14 +556,17 @@ export function planRestore(backup: Backup): { plan: RestorePlan; summary: Backu
     allWorkouts.filter((w) => w.external_id),
     (w) => `${w.source}|${w.external_id}`,
   )
+  const extra = planExtra(d)
+  const count = (rows: Partial<Record<ExtraTable, unknown[]>>) => EXTRA_NAMES.reduce((n, t) => n + (rows[t] ?? []).length, 0)
   const exportOnly = EXPORT_ONLY_TABLES.reduce((n, t) => n + (d[t] ?? []).length, 0)
 
   const total =
     d.habits.length + d.habit_logs.length + d.goals.length + d.goal_entries.length + d.journal_entries.length +
-    (d.sleep_logs ?? []).length + (d.sleep_settings ?? []).length + (d.finance_entries ?? []).length + allWorkouts.length
+    (d.sleep_logs ?? []).length + (d.sleep_settings ?? []).length + (d.finance_entries ?? []).length + allWorkouts.length +
+    count(d)
   const kept =
     habits.length + logs.length + goals.length + entries.length + journal.length + sleep.length + sleepSettings.length +
-    finance.length + manualWorkouts.length + importedWorkouts.length
+    finance.length + manualWorkouts.length + importedWorkouts.length + count(extra)
 
   return {
     plan: {
@@ -408,6 +580,7 @@ export function planRestore(backup: Backup): { plan: RestorePlan; summary: Backu
       finance_entries: finance.map((r) => pick(r, COLUMNS.finance_entries)),
       workouts: manualWorkouts.map((r) => pick(r, COLUMNS.workouts)),
       imported_workouts: importedWorkouts.map((r) => pick(r, COLUMNS.imported_workouts)),
+      extra,
     },
     summary: {
       exportedAt: backup.exported_at || null,
@@ -420,6 +593,7 @@ export function planRestore(backup: Backup): { plan: RestorePlan; summary: Backu
       sleepLogs: sleep.length,
       financeEntries: finance.length,
       workouts: manualWorkouts.length + importedWorkouts.length,
+      extra: Object.fromEntries(EXTRA_NAMES.map((t) => [t, extra[t].length])) as Record<ExtraTable, number>,
       exportOnly,
       skipped: total - kept,
     },
@@ -441,7 +615,7 @@ export function friendlyRestoreError(err: unknown): string {
   if (code === '42501' || msg.includes('row-level security')) {
     return 'Parte de la copia pertenece a otra cuenta. Sólo puedes restaurar copias de tu propia cuenta.'
   }
-  if (code === '23503') return 'La copia hace referencia a hábitos o metas que no existen.'
+  if (code === '23503') return 'La copia hace referencia a datos que no existen (un hábito, una meta, un contacto o un libro).'
   if (code === '23514' || code === '22P02') return 'La copia contiene valores no válidos.'
   if (code === '23505') return 'La copia choca con datos que ya tienes (registros duplicados).'
   if (e.name === 'TypeError' || msg.includes('fetch') || msg.includes('network')) {

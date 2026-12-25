@@ -12,8 +12,8 @@ const HRV_PATH = '/hrv-service/hrv/daily'
 export const DAILY_CHUNK_DAYS = 28
 /** Primera vez: 90 días. */
 export const DAILY_BACKFILL_DAYS = 90
-/** Sync incremental: desde 2 días antes del último día guardado (el de hoy se va completando). */
-export const DAILY_OVERLAP_DAYS = 2
+/** Sync incremental: una semana hacia atrás, por si el reloj tardó días en subir sus datos. Cabe en una petición. */
+export const DAILY_OVERLAP_DAYS = 7
 const DAY_MS = 86_400_000
 
 export interface GarminDailyRow {
@@ -41,6 +41,9 @@ export interface GarminDailyRow {
   hrv_week: number | null
   hrv_status: string | null
 }
+
+/** Fila para guardar: sin las columnas de la parte que Garmin no ha contestado, para no borrar lo que ya había. */
+export type GarminDailyPatch = Pick<GarminDailyRow, 'date'> & Partial<GarminDailyRow>
 
 type Obj = Record<string, unknown>
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -198,21 +201,36 @@ export function shapePaths(o: unknown, prefix = '', depth = 0): string[] {
   return out
 }
 
-/** Rango de la sync: backfill de 90 días o desde 2 días antes del último guardado, hasta mañana. */
-export function dailyRange(latest: string | null, now: number): { start: string; end: string } {
+const dayMs = (d: string | null) => (d && DATE_RE.test(d) ? Date.parse(d + 'T00:00:00Z') : NaN)
+
+/**
+ * Rango de la sync, hasta mañana. `syncedTo` = último día hasta el que Garmin contestó entero (garmin_accounts):
+ * sin él, backfill de 90 días. No basta con el último día guardado: el cron en vivo guarda el de hoy, y un fallo a
+ * medias dejaba detrás días que ya no se volvían a pedir. `latest` = último día con pasos, por si va más atrás.
+ */
+export function dailyRange(syncedTo: string | null, latest: string | null, now: number): { start: string; end: string } {
   const end = isoDate(now + DAY_MS)
-  const latestMs = latest && DATE_RE.test(latest) ? Date.parse(latest + 'T00:00:00Z') : NaN
-  // Sin fecha guardada (o ilegible): backfill. Si no, isoDate(NaN) lanzaría RangeError.
-  if (!Number.isFinite(latestMs)) return { start: isoDate(now - (DAILY_BACKFILL_DAYS - 1) * DAY_MS), end }
-  return { start: isoDate(latestMs - DAILY_OVERLAP_DAYS * DAY_MS), end }
+  const backfill = now - (DAILY_BACKFILL_DAYS - 1) * DAY_MS
+  const from = Math.min(dayMs(syncedTo), dayMs(latest))
+  // Sin alguna de las dos fechas (o ilegible), NaN: backfill. Si no, isoDate(NaN) lanzaría RangeError.
+  if (!Number.isFinite(from)) return { start: isoDate(backfill), end }
+  return { start: isoDate(Math.max(backfill, from - DAILY_OVERLAP_DAYS * DAY_MS)), end }
 }
 
 const isAuthOrRate = (e: unknown) => e instanceof GarminError && (e.message === 'garmin_key_invalid' || e.status === 429)
 
-/** Trae resúmenes y HRV del rango y los junta por día. Los errores de cada parte se devuelven, no se lanzan. */
-export async function fetchDaily(fetchFn: Fetch, token: string, start: string, end: string): Promise<{ rows: GarminDailyRow[]; errors: string[] }> {
+const HRV_COLS = ['hrv_night', 'hrv_week', 'hrv_status'] as const
+
+/**
+ * Trae resúmenes y HRV del rango y los junta por día. Los errores de cada parte se devuelven, no se lanzan; las
+ * filas de los días sin respuesta de una parte van sin sus columnas.
+ */
+export async function fetchDaily(fetchFn: Fetch, token: string, start: string, end: string): Promise<{ rows: GarminDailyPatch[]; errors: string[] }> {
   const byDate = new Map<string, GarminDailyRow>()
   const errors: string[] = []
+  /** Primer día sin respuesta de cada parte (tras un fallo no se piden más tramos). */
+  let noSummaryFrom: string | null = null
+  let noHrvFrom: string | null = null
   for (const c of chunkRange(start, end, DAILY_CHUNK_DAYS)) {
     try {
       const body = await garminGet(fetchFn, token, `${SUMMARY_PATH}?startDate=${c.startDate}&endDate=${c.endDate}`)
@@ -223,6 +241,7 @@ export async function fetchDaily(fetchFn: Fetch, token: string, start: string, e
       }
     } catch (e) {
       if (isAuthOrRate(e)) throw e
+      noSummaryFrom = c.startDate
       errors.push(`summaries ${e instanceof GarminError ? `${e.status} ${e.message}` : 'unknown'}`)
       break
     }
@@ -242,9 +261,18 @@ export async function fetchDaily(fetchFn: Fetch, token: string, start: string, e
       }
     } catch (e) {
       if (isAuthOrRate(e)) throw e
+      noHrvFrom = c.startDate
       errors.push(`hrv ${e instanceof GarminError ? `${e.status} ${e.message}` : 'unknown'}`)
       break
     }
   }
-  return { rows: [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date)), errors }
+  const rows = [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date)).map((r): GarminDailyPatch => {
+    const hrv = { hrv_night: r.hrv_night, hrv_week: r.hrv_week, hrv_status: r.hrv_status }
+    if (noSummaryFrom !== null && r.date >= noSummaryFrom) return { date: r.date, ...hrv }
+    if (noHrvFrom === null || r.date < noHrvFrom) return r
+    const out: GarminDailyPatch = { ...r }
+    for (const k of HRV_COLS) delete out[k]
+    return out
+  })
+  return { rows, errors }
 }

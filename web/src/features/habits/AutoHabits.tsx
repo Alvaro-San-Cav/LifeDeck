@@ -46,7 +46,8 @@ export function AutoHabits({ today }: { today: string }) {
   // El GPS solo se baja si algún hábito lo usa.
   const gymToday = useGymMinutes(today, rules.has('gym'))
   const gymYesterday = useGymMinutes(addDays(today, -1), rules.has('gym'))
-  const done = useRef(new Set<string>())
+  /** Último valor escrito por hábito y día: solo el último, para poder volver a uno anterior (tomar, deshacer, tomar). */
+  const done = useRef(new Map<string, number>())
 
   const writes = useMemo(() => {
     if (!auto.length || !logs) return []
@@ -71,9 +72,10 @@ export function AutoHabits({ today }: { today: string }) {
   }, [auto, logs, workouts, daily, gymToday, gymYesterday, progress, sleep, supplements, today])
 
   useEffect(() => {
-    const todo = writes.filter((w) => !done.current.has(`${w.habitId}|${w.date}|${w.value}`))
+    const keyOf = (w: { habitId: string; date: string }) => `${w.habitId}|${w.date}`
+    const todo = writes.filter((w) => done.current.get(keyOf(w)) !== w.value)
     if (!todo.length) return
-    for (const w of todo) done.current.add(`${w.habitId}|${w.date}|${w.value}`)
+    for (const w of todo) done.current.set(keyOf(w), w.value)
     void (async () => {
       const { error } = await supabase
         .from('habit_logs')
@@ -82,7 +84,7 @@ export function AutoHabits({ today }: { today: string }) {
           { onConflict: 'habit_id,date' },
         )
       if (error) {
-        for (const w of todo) done.current.delete(`${w.habitId}|${w.date}|${w.value}`)
+        for (const w of todo) if (done.current.get(keyOf(w)) === w.value) done.current.delete(keyOf(w))
         return
       }
       await qc.invalidateQueries({ queryKey: queryKeys.logsAll })

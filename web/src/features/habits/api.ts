@@ -201,12 +201,26 @@ export interface SetLogVars {
   skipped?: boolean
   /** Nota del día. `undefined` = no tocar la nota existente. */
   note?: string | null
+  /** Hábito automático y solo has cambiado la nota: si el día no era manual, la regla lo sigue actualizando. */
+  keepAuto?: boolean
 }
 
 type LogsSnapshot = [readonly unknown[], HabitLog[] | undefined][]
 
+/** Marca `auto` de la fila que se guarda: tocar un hábito a mano lo saca del modo automático para ese día. */
+function autoFlag(qc: QueryClient, { habitId, date, keepAuto }: SetLogVars): boolean {
+  if (!keepAuto) return false
+  for (const [, logs] of qc.getQueriesData<HabitLog[]>({ queryKey: queryKeys.logsAll })) {
+    const log = Array.isArray(logs) ? logs.find((l) => l.habit_id === habitId && l.date === date) : undefined
+    if (log) return log.auto === true
+  }
+  return true
+}
+
 /** Aplica `value` a todas las cachés de logs cuyo rango incluya `date`. */
-function patchLogsCaches(qc: QueryClient, { habitId, date, value: raw, skipped = false, note }: SetLogVars) {
+function patchLogsCaches(qc: QueryClient, vars: SetLogVars) {
+  const { habitId, date, value: raw, skipped = false, note } = vars
+  const auto = autoFlag(qc, vars)
   const value = skipped ? 0 : Math.max(0, raw)
   const notePatch = note === undefined ? {} : { note: normalizeNote(note) }
   for (const [key, logs] of qc.getQueriesData<HabitLog[]>({ queryKey: queryKeys.logsAll })) {
@@ -215,7 +229,7 @@ function patchLogsCaches(qc: QueryClient, { habitId, date, value: raw, skipped =
     const i = logs.findIndex((l) => l.habit_id === habitId && l.date === date)
     const next =
       i >= 0
-        ? logs.map((l, j) => (j === i ? { ...l, value, skipped, auto: false, ...notePatch } : l))
+        ? logs.map((l, j) => (j === i ? { ...l, value, skipped, auto, ...notePatch } : l))
         : [
             ...logs,
             {
@@ -225,6 +239,7 @@ function patchLogsCaches(qc: QueryClient, { habitId, date, value: raw, skipped =
               date,
               value,
               skipped,
+              auto,
               note: null,
               ...notePatch,
               updated_at: new Date().toISOString(),
@@ -268,15 +283,15 @@ export function useSetLog() {
   return useMutation({
     mutationKey: SET_LOG_KEY,
     scope: { id: 'habit_logs' },
-    mutationFn: async ({ habitId, date, value, skipped = false, note }: SetLogVars): Promise<HabitLog> => {
+    mutationFn: async (vars: SetLogVars): Promise<HabitLog> => {
+      const { habitId, date, value, skipped = false, note } = vars
       // Upsert con merge: las columnas omitidas (p. ej. la nota) conservan su valor.
       const row = {
         habit_id: habitId,
         date,
         value: skipped ? 0 : Math.max(0, value),
         skipped,
-        // Tocar un hábito a mano lo saca del modo automático para ese día.
-        auto: false,
+        auto: autoFlag(qc, vars),
         ...(note === undefined ? {} : { note: normalizeNote(note) }),
       }
       const { data, error } = await db

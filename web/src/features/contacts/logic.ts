@@ -239,6 +239,7 @@ type Cur = {
   via?: string
   viaLabel?: string
   study?: string
+  address?: string
   partner?: string
   kids?: string
   pets?: string
@@ -255,7 +256,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 /**
  * Contactos de un .vcf (exportado de iPhone, Android o Google Contacts). Además de lo estándar
  * (FN, N, TEL, EMAIL, BDAY, NOTE, ORG, TITLE, CATEGORIES) entiende los campos X-LIFEDECK-* que
- * genera la limpieza: RELATION, CIRCLE, STUDY, VIA (nombre del contacto vinculado), VIA-LABEL,
+ * genera la limpieza: RELATION, CIRCLE, STUDY, ADDRESS, VIA (nombre del contacto vinculado), VIA-LABEL,
  * PARTNER, KIDS, PETS, LIKES, DISLIKES, GIFTS, TOPICS (listas separadas por comas), EVERY (días)
  * e ID (el de LifeDeck, lo pone `toVcf`: al importar, ese contacto se sobrescribe con el archivo).
  */
@@ -292,6 +293,7 @@ export function parseVcf(text: string): ParsedContact[] {
         const circle = cur.circle?.toLowerCase()
         if (circle && CIRCLE_SET.has(circle)) c.circle = circle as ContactInput['circle']
         if (cur.study) c.study = cur.study.slice(0, 120)
+        if (cur.address) c.address = cur.address.slice(0, 160)
         if (cur.partner) c.partner = cur.partner.slice(0, 80)
         if (cur.kids) c.kids = tags(cur.kids)
         if (cur.pets) c.pets = tags(cur.pets)
@@ -322,6 +324,7 @@ export function parseVcf(text: string): ParsedContact[] {
     else if (prop === 'X-LIFEDECK-VIA') cur.via = unescapeV(val)
     else if (prop === 'X-LIFEDECK-VIA-LABEL') cur.viaLabel = unescapeV(val)
     else if (prop === 'X-LIFEDECK-STUDY') cur.study = unescapeV(val)
+    else if (prop === 'X-LIFEDECK-ADDRESS') cur.address = unescapeV(val)
     else if (prop === 'X-LIFEDECK-PARTNER') cur.partner = unescapeV(val)
     else if (prop === 'X-LIFEDECK-KIDS') cur.kids = unescapeV(val)
     else if (prop === 'X-LIFEDECK-PETS') cur.pets = unescapeV(val)
@@ -357,6 +360,7 @@ export function toVcf(contacts: readonly Contact[]): string {
     if (c.tags.length) l.push(`CATEGORIES:${listV(c.tags)}`)
     if (c.work) l.push(`ORG:${escV(c.work)}`)
     if (c.study) l.push(`X-LIFEDECK-STUDY:${escV(c.study)}`)
+    if (c.address) l.push(`X-LIFEDECK-ADDRESS:${escV(c.address)}`)
     l.push(`X-LIFEDECK-RELATION:${c.relation}`)
     if (c.circle) l.push(`X-LIFEDECK-CIRCLE:${c.circle}`)
     const via = c.via_id ? byId.get(c.via_id) : undefined

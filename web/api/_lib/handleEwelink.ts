@@ -74,6 +74,9 @@ export function configFromEnv(env: Record<string, string | undefined>, origin: s
   return { appId, appSecret, secret, redirectUrl: env.EWELINK_REDIRECT_URL?.trim() || origin + '/api/ewelink/callback' }
 }
 
+/** Margen para que la otra ejecución que acaba de refrescar guarde sus tokens. */
+const REFRESH_RACE_MS = 1500
+
 /** Refresca el access token si caduca en menos de un día (o si se pide). Devuelve el token en claro. */
 async function freshToken(
   userId: string,
@@ -96,7 +99,21 @@ async function freshToken(
   const exp = acc.atExpiresAt ? Date.parse(acc.atExpiresAt) : NaN
   if (!force && Number.isFinite(exp) && exp - now.getTime() > 86_400_000) return at
   count()
-  const t: Tokens = await refreshTokens(cfg, acc.region, rt, fetchFn, now.getTime())
+  let t: Tokens
+  try {
+    t = await refreshTokens(cfg, acc.region, rt, fetchFn, now.getTime())
+  } catch (e) {
+    if (!(e instanceof EwelinkError) || e.message !== 'revoked') throw e
+    // Puede que el cron y «medir ahora» hayan refrescado a la vez: el refresh token viejo deja de valer, pero la cuenta
+    // sigue conectada. Si hay otro guardado se usa ese; si no, la revocación es de verdad.
+    await new Promise((r) => setTimeout(r, REFRESH_RACE_MS))
+    const cur = await store.getAccount(userId)
+    if (!cur || cur.refreshTokenEnc === acc.refreshTokenEnc) throw e
+    acc.accessTokenEnc = cur.accessTokenEnc
+    acc.refreshTokenEnc = cur.refreshTokenEnc
+    acc.atExpiresAt = cur.atExpiresAt
+    return decryptToken(cur.accessTokenEnc, cfg.secret)
+  }
   await store.updateAccount(userId, {
     accessTokenEnc: encryptToken(t.accessToken, cfg.secret),
     refreshTokenEnc: encryptToken(t.refreshToken, cfg.secret),

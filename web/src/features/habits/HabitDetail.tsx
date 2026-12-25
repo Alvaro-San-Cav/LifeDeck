@@ -7,7 +7,7 @@ import { creationDate, isAvoid, type HabitDays } from '../../lib/domain'
 import type { Habit, ISODate } from '../../types/db'
 import { avoidPhrase, dayTitle, formatDayEs, formatDays, formatPercent, formatQty } from '../today/format'
 import { useDeleteHabit, useSetLog } from './api'
-import { DayEditor } from './DayEditor'
+import { DayEditor, type DayEdit } from './DayEditor'
 import { Heatmap } from './Heatmap'
 import { MonthCalendar } from './MonthCalendar'
 import { formatSchedule } from './schedule'
@@ -54,6 +54,8 @@ export function HabitDetail({
   const [month, setMonth] = useState<ISODate>(() => monthStart(selected))
   const [calView, setCalView] = useState<CalendarView>('month')
   const [savedAt, setSavedAt] = useState<ISODate | null>(null)
+  /** Lo último que no se pudo guardar: el editor lo conserva en vez de volver a lo que había. */
+  const [failed, setFailed] = useState<(DayEdit & { date: ISODate }) | null>(null)
 
   useEffect(() => {
     if (!savedAt) return
@@ -197,19 +199,21 @@ export function HabitDetail({
             </span>
           </div>
           <DayEditor
-            key={`${selected}:${values.get(selected) ?? 0}:${skipped.has(selected)}:${notes.get(selected) ?? ''}`}
+            key={`${selected}:${values.get(selected) ?? 0}:${skipped.has(selected)}:${notes.get(selected) ?? ''}:${failed?.date === selected}`}
             habit={habit}
             date={selected}
             today={today}
-            value={values.get(selected) ?? 0}
-            skipped={skipped.has(selected)}
-            note={notes.get(selected) ?? null}
+            value={failed?.date === selected ? failed.value : (values.get(selected) ?? 0)}
+            skipped={failed?.date === selected ? failed.skipped : skipped.has(selected)}
+            note={failed?.date === selected ? failed.note : (notes.get(selected) ?? null)}
             saveLabel="Guardar día"
             busy={setLog.isPending}
             onSave={(edit) => {
+              const keepAuto = Boolean(habit.auto) && edit.value === (values.get(selected) ?? 0) && edit.skipped === skipped.has(selected)
+              setFailed(null)
               setLog.mutate(
-                { habitId: habit.id, date: selected, ...edit },
-                { onSuccess: () => setSavedAt(selected) },
+                { habitId: habit.id, date: selected, ...edit, ...(keepAuto ? { keepAuto } : {}) },
+                { onSuccess: () => setSavedAt(selected), onError: () => setFailed({ ...edit, date: selected }) },
               )
             }}
           />

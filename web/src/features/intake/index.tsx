@@ -144,13 +144,14 @@ export function IntakePage() {
   const suppsDone = supps.filter((x) => x.today).length
   const suppsLeft = supps.filter((x) => !x.today).map((x) => x.label)
 
-  const log = (u: Unit, s: Substance = substance) => {
-    const at = isToday ? (time ? atTime(today, time, now) : now) : atDayTime(day, today, time, now)
+  const log = (u: Unit, s: Substance = substance, fixed?: number) => {
+    const at = fixed ?? (isToday ? (time ? atTime(today, time, now) : now) : atDayTime(day, today, time, now))
     logger.log(s, u, at)
     setTime('')
   }
   const picks = quickPicks(logs, today, 20).filter((p) => isShown(p.substance, p.kind, hidden)).slice(0, 6)
-  const takeSupplement = (kind: string) => log(unitOf('supplement', kind) ?? { kind, label: kind, hint: '', amount: 1 }, 'supplement')
+  // El panel de suplementos es siempre el de hoy («Apuntar X ahora»), aunque arriba estés mirando otro día.
+  const takeSupplement = (kind: string) => log(unitOf('supplement', kind) ?? { kind, label: kind, hint: '', amount: 1 }, 'supplement', now)
 
   return (
     <Page title="Consumo" subtitle="cafeína · alcohol · nicotina · suplementos">

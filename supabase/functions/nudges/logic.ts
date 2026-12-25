@@ -2,6 +2,8 @@
 // se usa desde index.ts (Edge Function) y se testea desde web/ con vitest
 // (web/src/features/sleep/nudgesLogic.test.ts). Helpers de fecha copiados de send-reminders/logic.ts.
 
+import { inSleepQuiet } from '../_shared/quiet.ts'
+
 /** Ventana (min) hacia atrás. Mayor que el intervalo del cron (15) para tolerar ejecuciones tardías;
  * nudge_sends evita duplicados entre ventanas solapadas. */
 export const WINDOW_MINUTES = 30
@@ -516,6 +518,17 @@ export function formatDelay(min: number): string {
 
 /** Avisos de la propia rutina de sueño: los únicos que salen dentro del silencio nocturno (_shared/quiet.ts). */
 export const SLEEP_ROUTINE: ReadonlySet<NudgeKind> = new Set<NudgeKind>(['bedtime_soon', 'bedtime_late', 'late_wake', 'late_wake_2'])
+
+/**
+ * ¿Se calla este aviso durante el silencio de sueño? La rutina de sueño, nunca. El resumen del día va a la hora que
+ * tú eliges: solo se calla si cae entre tu hora de dormir y la de levantarte (la configurada, no la adelantada por
+ * deuda de sueño, y sin el margen previo); si no, un día con la hora adelantada se quedaba sin resumen.
+ */
+export function mutedBySleep(kind: NudgeKind, configured: Pick<NudgeSettings, 'target_bed' | 'target_wake' | 'evening_summary_time'>): boolean {
+  if (SLEEP_ROUTINE.has(kind)) return false
+  if (kind !== 'evening_summary') return true
+  return inSleepQuiet(parseTimeToMinutes(configured.evening_summary_time), configured.target_bed, configured.target_wake, 0)
+}
 
 export interface NudgePayload {
   title: string

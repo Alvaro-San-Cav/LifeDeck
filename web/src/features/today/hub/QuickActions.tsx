@@ -82,7 +82,8 @@ export function QuickActions({ today, habitCount, onNewHabit }: { today: ISODate
   const byDate = useMemo(() => new Map((sleep.data ?? []).map((l) => [l.date, l])), [sleep.data])
   const todayLog = byDate.get(today)
   const bedLog = byDate.get(bedDateFor(now))
-  const primary = primaryAction(now, { wakeLogged: Boolean(todayLog?.wake_at), bedLogged: Boolean(bedLog?.bed_at) })
+  // Sin las noches cargadas no se sabe si la hora ya está puesta: el botón lleva a Sueño en vez de pisarla.
+  const primary = sleep.data ? primaryAction(now, { wakeLogged: Boolean(todayLog?.wake_at), bedLogged: Boolean(bedLog?.bed_at) }) : null
   const lastNight = durationMin(todayLog?.bed_at, todayLog?.wake_at)
   const sleepMeta = !sleep.data
     ? NONE

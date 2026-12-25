@@ -55,14 +55,17 @@ function supabaseStore(db: SupabaseClient): FinanceStore {
       return (data ?? []).length
     },
     async replaceCategories(userId, categories, now) {
-      const del = await db.from('finance_categories').delete().eq('user_id', userId)
-      if (del.error) throw del.error
-      if (categories.length === 0) return
+      // Primero se guardan las nuevas y después se borran las que ya no vienen: si algo falla a medias sobra alguna,
+      // pero el catálogo nunca se queda vacío.
       const updated_at = now.toISOString()
-      const ins = await db
-        .from('finance_categories')
-        .insert(categories.map((c) => ({ user_id: userId, kind: c.kind, name: c.name, updated_at })))
-      if (ins.error) throw ins.error
+      if (categories.length) {
+        const up = await db
+          .from('finance_categories')
+          .upsert(categories.map((c) => ({ user_id: userId, kind: c.kind, name: c.name, updated_at })), { onConflict: 'user_id,kind,name' })
+        if (up.error) throw up.error
+      }
+      const del = await db.from('finance_categories').delete().eq('user_id', userId).lt('updated_at', updated_at)
+      if (del.error) throw del.error
     },
     async replaceHints(userId, hints, now) {
       const { error } = await db

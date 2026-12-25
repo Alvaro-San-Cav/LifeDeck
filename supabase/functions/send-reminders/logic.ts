@@ -19,6 +19,8 @@ export interface ReminderHabit {
   type?: string | null
   /** Unidad de los de cantidad ('vasos'). */
   unit?: string | null
+  /** Alta del hábito (ISO): no se recuerda una hora anterior. */
+  created_at?: string | null
 }
 
 export interface Candidate {
@@ -75,6 +77,19 @@ export function weekdayMon0(date: string): number {
   return (new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7
 }
 
+/** ¿Se creó el hábito después de la hora de aviso de `date`? (Con la ventana de rescate se avisaría de «ayer» sin existir.) */
+function createdAfter(habit: ReminderHabit, date: string, tz: string, defaultTz: string): boolean {
+  const at = new Date(habit.created_at!)
+  if (Number.isNaN(at.getTime())) return false
+  let c: { date: string; minutes: number }
+  try {
+    c = localDateTime(tz, at)
+  } catch {
+    c = localDateTime(defaultTz, at) // tz inválida en BD
+  }
+  return c.date > date || (c.date === date && c.minutes > parseTimeToMinutes(habit.reminder_time))
+}
+
 /**
  * Hábitos cuya hora de recordatorio cae en la ventana actual (hora local del usuario)
  * y que están programados ese día.
@@ -83,7 +98,8 @@ export function findCandidates(
   habits: ReminderHabit[],
   tzByUser: Map<string, string>,
   now: Date,
-  windowMin = WINDOW_MINUTES,
+  /** Ventana fija o por usuario (según sus minutos locales: ver catchUpWindowMin). */
+  windowMin: number | ((userId: string, localMin: number) => number) = WINDOW_MINUTES,
   defaultTz = 'Europe/Madrid',
 ): Candidate[] {
   const out: Candidate[] = []
@@ -100,10 +116,12 @@ export function findCandidates(
       }
       cache.set(tz, local)
     }
-    const offset = dueDayOffset(parseTimeToMinutes(habit.reminder_time), local.minutes, windowMin)
+    const win = typeof windowMin === 'number' ? windowMin : windowMin(habit.user_id, local.minutes)
+    const offset = dueDayOffset(parseTimeToMinutes(habit.reminder_time), local.minutes, win)
     if (offset === null) continue
     const date = addDays(local.date, -offset)
     if (!habit.days_of_week.includes(weekdayMon0(date))) continue
+    if (habit.created_at && createdAfter(habit, date, tz, defaultTz)) continue
     out.push({ habit, date, today: local.date })
   }
   return out

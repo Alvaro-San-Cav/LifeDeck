@@ -163,8 +163,10 @@ export function TodayPage() {
     const prev = { value: valueOn(h.id), skipped: daysFor(h.id).skipped.has(date), note: noteOn(h.id) }
     // Un "Deshacer" anterior (p. ej. de un toque) ya no debe poder pisar lo que se guarda ahora.
     undo.dismiss()
-    setLog.mutate({ habitId: h.id, date, value: edit.value, skipped: edit.skipped, note: edit.note })
-    const restore = () => setLog.mutate({ habitId: h.id, date, ...prev })
+    // Solo la nota: un hábito automático se sigue actualizando ese día.
+    const auto = h.auto && edit.value === prev.value && edit.skipped === prev.skipped ? { keepAuto: true } : {}
+    setLog.mutate({ habitId: h.id, date, value: edit.value, skipped: edit.skipped, note: edit.note, ...auto })
+    const restore = () => setLog.mutate({ habitId: h.id, date, ...prev, ...auto })
     if (edit.skipped && !prev.skipped) {
       undo.show(`${h.name} saltado`, restore)
     } else if (edit.value !== prev.value || edit.skipped !== prev.skipped || (edit.note ?? null) !== prev.note) {

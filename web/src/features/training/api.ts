@@ -1,5 +1,6 @@
 // Datos de entrenos (Supabase, RLS propia) + cliente de /api/garmin (la clave de Garmin solo se envía al conectar).
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { fetchAllPages } from '../../lib/paginate'
 import { isSupabaseConfigured, supabase } from '../../lib/supabase'
 import type { Workout } from '../../types/db'
 import type { WorkoutInput } from './form'
@@ -145,16 +146,19 @@ export function useBodyWeights() {
     queryKey: weightsKey,
     enabled: isSupabaseConfigured,
     queryFn: async (): Promise<BodyWeight[]> => {
-      const { data, error } = await supabase
-        .from('body_weights' as never)
-        .select('date, weight_kg, body_fat, source')
-        .order('date', { ascending: true })
-        .limit(2000)
-      if (error) {
+      // Por páginas: de una vez, el servidor corta en 1000 filas y se perdían las más recientes.
+      const rows = await fetchAllPages<Record<string, unknown>>(
+        (a, b) =>
+          supabase
+            .from('body_weights' as never)
+            .select('date, weight_kg, body_fat, source')
+            .order('date', { ascending: true })
+            .range(a, b) as unknown as PromiseLike<{ data: Record<string, unknown>[] | null; error: { code?: string } | null }>,
+      ).catch((error: { code?: string }) => {
         if (isMissingTable(error)) return []
         throw error
-      }
-      return ((data ?? []) as Record<string, unknown>[]).map((r) => ({
+      })
+      return rows.map((r) => ({
         date: String(r.date),
         weight_kg: Number(r.weight_kg),
         body_fat: r.body_fat === null || r.body_fat === undefined ? null : Number(r.body_fat),

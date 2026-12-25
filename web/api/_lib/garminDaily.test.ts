@@ -58,12 +58,19 @@ describe('mapHrv', () => {
 
 describe('dailyRange', () => {
   const now = Date.parse('2026-11-16T12:00:00Z')
-  it('backfill de 90 días o incremental desde 2 días antes', () => {
-    expect(dailyRange(null, now)).toEqual({ start: '2026-08-19', end: '2026-11-17' })
-    expect(dailyRange('2026-11-15', now)).toEqual({ start: '2026-11-13', end: '2026-11-17' })
+  const full = { start: '2026-08-19', end: '2026-11-17' }
+  it('backfill de 90 días o incremental desde una semana antes', () => {
+    expect(dailyRange(null, null, now)).toEqual(full)
+    expect(dailyRange('2026-11-15', '2026-11-16', now)).toEqual({ start: '2026-11-08', end: '2026-11-17' })
+  })
+  it('que haya fila de hoy (cron en vivo) no salta los días que Garmin no contestó', () => {
+    expect(dailyRange('2026-10-20', '2026-11-16', now).start).toBe('2026-10-13')
+    expect(dailyRange(null, '2026-11-16', now)).toEqual(full)
+    expect(dailyRange('2026-11-16', '2026-10-20', now).start).toBe('2026-10-13') // el reloj tardó en subir
+    expect(dailyRange('2024-01-01', '2024-01-01', now)).toEqual(full) // nunca más de 90 días
   })
   it('fecha guardada ilegible: backfill en vez de RangeError', () => {
-    expect(dailyRange('no-es-fecha', now)).toEqual(dailyRange(null, now))
+    expect(dailyRange('no-es-fecha', '2026-11-16', now)).toEqual(full)
   })
 })
 
@@ -78,6 +85,16 @@ describe('fetchDaily', () => {
     expect(rows).toHaveLength(1)
     expect(rows[0].steps).toBe(5000)
     expect(errors[0]).toMatch(/^hrv/)
+    // Sin la parte que falló: guardarla a null borraría la HRV que ya estaba.
+    expect(rows[0]).not.toHaveProperty('hrv_night')
+  })
+  it('si fallan los resúmenes, las filas de HRV no llevan pasos ni pulso', async () => {
+    const f = vi.fn(async (url: string) =>
+      url.includes('/hrv-service/') ? new Response(JSON.stringify([{ calendarDate: '2026-11-15', lastNightAvg: 40 }])) : new Response('', { status: 500 }),
+    ) as unknown as typeof fetch
+    const { rows, errors } = await fetchDaily(f, 't', '2026-11-14', '2026-11-16')
+    expect(rows).toEqual([{ date: '2026-11-15', hrv_night: 40, hrv_week: null, hrv_status: null }])
+    expect(errors[0]).toMatch(/^summaries/)
   })
   it('HRV en objeto con lista', async () => {
     const f = vi.fn(async (url: string) =>

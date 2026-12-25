@@ -121,6 +121,7 @@ export function useSteamGames(enabled = true) {
             .from('steam_games' as never)
             .select('appid, name, playtime_forever, playtime_2weeks, img_icon_url, last_played, manual')
             .order('playtime_forever', { ascending: false })
+            .order('appid')
             .range(from, to) as unknown as PromiseLike<{ data: SteamGame[] | null; error: unknown }>,
       ),
   })
@@ -147,6 +148,7 @@ export function useSteamPlaytime(since: string, enabled = true) {
             .select('appid, at, minutes')
             .gte('at', since)
             .order('at', { ascending: true })
+            .order('appid')
             .range(from, to) as unknown as PromiseLike<{ data: Playtime[] | null; error: unknown }>,
       ),
   })

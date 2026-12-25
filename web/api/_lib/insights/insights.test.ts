@@ -406,6 +406,9 @@ describe('resumen', () => {
     })
     const body = await read(await run('section=summary&from=2026-11-23&to=2026-11-25', store))
     expect(body.totals.pc_hours).toMatchObject({ active: 5, on: 20, avg_active_per_day: 5 })
+    // La tabla de días tampoco dice «0 h de uso» donde solo se sabe que estaba encendido.
+    const days = (await read(await run('section=facts&from=2026-11-23&to=2026-11-25', store))).days as { date: string; v: Record<string, number | null> }[]
+    expect(days.map((d) => d.v.pc_active_h ?? null)).toEqual([null, null, 5])
   })
 
   it('ocio: tiempo visto de YouTube estimado como en la app, sin Music; Spotify con la duración si falta ms_played', async () => {
@@ -543,7 +546,7 @@ describe('extras con funciones de la app', () => {
         intake_logs: [{ id: 'i1', substance: 'caffeine', kind: 'espresso', amount: '1', taken_at: `${day(0)}T08:00:00Z` }],
         pc_sessions: [{ kind: 'active', started_at: `${day(0)}T08:00:00Z`, ended_at: `${day(0)}T09:00:00Z` }],
         books: [{ id: 'b1', title: 'Libro', status: 'read', finished_on: '2026-03-01', pages: 300, current_page: 300 }],
-        book_progress: [{ book_id: 'b1', date: day(2), page: 10 }, { book_id: 'b1', date: day(1), page: 40 }],
+        book_progress: [{ book_id: 'b1', date: day(60), page: 4 }, { book_id: 'b1', date: day(2), page: 10 }, { book_id: 'b1', date: day(1), page: 40 }],
         book_goals: [{ year: 2026, target: 12 }],
       },
       { allowSensitive: true },
@@ -558,6 +561,8 @@ describe('extras con funciones de la app', () => {
     expect(Array.isArray(extras.week_vs_4_before)).toBe(true)
     expect((extras.habits as { per_habit_30d: { name: string }[] }).per_habit_30d[0].name).toBe('Leer')
     expect((extras.books as { read_this_year: number }).read_this_year).toBe(1)
+    // El registro de hace 60 días es la base del primero de la ventana: 6 + 30 páginas en 30 días.
+    expect((extras.books as { avg_pages_per_day_30d: number }).avg_pages_per_day_30d).toBeCloseTo(1.2)
     // Ordenador: en horas y con la unidad en la clave (pc/logic.ts trabaja en ms).
     const pc = extras.pc as { avg_active_hours_30d: unknown; by_day: Record<string, unknown>[] }
     expect(pc.by_day.at(-1)).toEqual({ date: '2026-11-26', active_h: 1, media_h: 0, on_h: 0, measured: false })

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { inheritFromTwins, mergeFiles, parseSpotifyExport, syncTwins } from './history'
+import { crossFormat, inheritFromTwins, mergeFiles, parseSpotifyExport, syncTwins } from './history'
 import type { Play } from './types'
 
 describe('syncTwins', () => {
@@ -143,5 +143,38 @@ describe('parseSpotifyExport', () => {
       ]),
     )
     expect(mergeFiles([a, b, { ok: false, error: 'json' }]).map((p) => p.played_at)).toEqual(['2025-03-01T08:15:00.000Z', '2025-03-02T08:15:00.000Z'])
+  })
+})
+
+describe('la misma escucha en los dos formatos', () => {
+  const account = (hhmm: string, track = 'Song A') => ({ endTime: `2026-10-03 ${hhmm}`, artistName: 'A', trackName: track, msPlayed: 200000 })
+  const extended = (time: string, track = 'Song A') => ({
+    ts: `2026-10-03T${time}Z`,
+    ms_played: 200000,
+    master_metadata_track_name: track,
+    master_metadata_album_artist_name: 'A',
+    master_metadata_album_album_name: 'Alb',
+    spotify_track_uri: 'spotify:track:abcdefghijklmnop',
+  })
+  const parse = (rows: unknown[]) => parseSpotifyExport(JSON.stringify(rows))
+  const plays = (rows: unknown[]) => mergeFiles([parse(rows)])
+  const acc = [account('18:23'), account('20:00', 'Solo en cuenta')]
+  const ext = [extended('18:23:41')]
+
+  it('importados a la vez cuenta una, la del historial ampliado', () => {
+    expect(mergeFiles([parse(acc), parse(ext)]).map((p) => p.played_at)).toEqual(['2026-10-03T18:23:41.000Z', '2026-10-03T20:00:00.000Z'])
+  })
+  it('el ampliado sustituye a los de la cuenta ya guardados', () => {
+    const r = crossFormat(plays(ext), plays(acc))
+    expect(r.plays).toHaveLength(1)
+    expect(r.replaced.map((p) => p.played_at)).toEqual(['2026-10-03T18:23:00.000Z'])
+  })
+  it('los de la cuenta no se guardan si el ampliado ya está', () => {
+    const r = crossFormat(plays(acc), plays(ext))
+    expect(r.plays.map((p) => p.track)).toEqual(['Solo en cuenta'])
+    expect(r.replaced).toEqual([])
+  })
+  it('volver a importar lo mismo no borra nada', () => {
+    for (const rows of [acc, ext]) expect(crossFormat(plays(rows), plays(rows)).replaced).toEqual([])
   })
 })

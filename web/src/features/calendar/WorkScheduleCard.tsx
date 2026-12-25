@@ -25,6 +25,21 @@ export function WorkScheduleCard() {
   const coming = hasSchedule(s) ? upcomingOff(s, today, holidays, 60).slice(0, 4) : []
 
   if (q.isPending) return null
+  // Sin el horario guardado no se edita: cualquier toque lo sustituiría entero por uno vacío.
+  if (!q.data) {
+    return (
+      <Group title="Horario de trabajo">
+        <div className="flex items-center gap-3 px-4 py-3">
+          <span role="alert" className="flex-1 text-[14px] text-danger">
+            No se pudo cargar tu horario.
+          </span>
+          <Button variant="secondary" onClick={() => void q.refetch()}>
+            Reintentar
+          </Button>
+        </div>
+      </Group>
+    )
+  }
   return (
     // Con sitio (≥ 672 px de ancho, solo en escritorio) los días van de dos en dos; el resto de filas, a lo ancho.
     <Group

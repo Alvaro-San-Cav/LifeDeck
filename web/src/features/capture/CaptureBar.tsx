@@ -25,7 +25,7 @@ import { useLinkPlace, usePlaces } from '../map/api'
 import { fmtInt } from '../map/logic'
 import { contactPlaces } from '../map/places'
 import { MAX_CAPTURE, captureErrorText, useCaptureConfigured, useInterpret } from './api'
-import { actionLabel, askedNames, defaultPicks, newContacts, planWrites, resolveAction, type CaptureAction, type CaptureResult, type Picks } from './apply'
+import { actionLabel, askedNames, defaultPicks, newContacts, planWrites, resolveAction, type CaptureAction, type CaptureResult, type Picks, type Writes } from './apply'
 import { mmss, useDictation, useRecorder } from './voice'
 
 // ---------- Barra ----------
@@ -199,13 +199,17 @@ const nowMs = () => Date.now()
 
 function CaptureSheet({ today, said, result, onClose, onDone }: { today: string; said: string; result: CaptureResult; onClose: () => void; onDone: () => void }) {
   const yesterday = addDays(today, -1)
-  const habits = useHabits().data ?? []
-  const logs = useLogs(yesterday, today).data ?? []
-  const journal = useJournal({ from: yesterday, to: today }).data ?? []
+  const habitsQ = useHabits()
+  const logsQ = useLogs(yesterday, today)
+  const journalQ = useJournal({ from: yesterday, to: today })
+  const habits = habitsQ.data ?? []
+  const logs = logsQ.data ?? []
+  const journal = journalQ.data ?? []
   const addIntake = useAddIntake()
   const setLog = useSetLog()
   const upsertJournal = useUpsertJournal()
-  const contacts = useContacts().data ?? []
+  const contactsQ = useContacts()
+  const contacts = contactsQ.data ?? []
   const saveContact = useSaveContact()
   const saveTask = useSaveTask()
   const createEntry = useCreateEntry()
@@ -216,7 +220,8 @@ function CaptureSheet({ today, said, result, onClose, onDone }: { today: string;
   // undefined mientras se comprueba: los eventos van al calendario; false: van a tareas.
   const gcal = useGcalStatus().data?.connected
   const updateGoal = useUpdateGoal()
-  const goals = (useGoals().data ?? []).filter((g) => !g.archived)
+  const goalsQ = useGoals()
+  const goals = (goalsQ.data ?? []).filter((g) => !g.archived)
   const patchContact = usePatchContact()
   const addContactLog = useAddContactLog()
   const addContextNote = useAddContextNote()
@@ -228,6 +233,8 @@ function CaptureSheet({ today, said, result, onClose, onDone }: { today: string;
   const [picks, setPicks] = useState<Picks>(() => defaultPicks(result.actions))
   const [error, setError] = useState(false)
   const [saving, setSaving] = useState(false)
+  /** Guardado a medias: lo que se iba a escribir y lo que ya está. Reintentar sigue por donde iba, sin repetir nada. */
+  const [half, setHalf] = useState<{ w: Writes; links: { id: string; contact_id: string }[]; created: Map<string, string>; done: Set<string> } | null>(null)
   // «¿Quién es Óscar?»: hasta elegirlo, sus acciones no se apuntan.
   const asked = askedNames(result.actions)
   const resolved = result.actions.map((a) => resolveAction(a, picks, contacts))
@@ -240,51 +247,91 @@ function CaptureSheet({ today, said, result, onClose, onDone }: { today: string;
   const askPlaces = people.flatMap((c) => contactPlaces(c, places).maybe.map((place) => ({ contact: c, place })))
   const links = Object.entries(placeYes).flatMap(([id, contact_id]) => (contact_id ? [{ id, contact_id }] : []))
 
+  // La nota del día, los hábitos de cantidad, las fichas y los objetivos se guardan sobre lo que ya había: hasta
+  // haberlo leído no se puede apuntar (con la lista vacía, «nota nueva» borraría la que ya estaba escrita).
+  const has = (...types: CaptureAction['type'][]) => chosen.some((a) => types.includes(a.type))
+  const needs: { data: unknown; isError: boolean; refetch: () => unknown }[] = []
+  if (!half && has('habit')) needs.push(habitsQ, logsQ)
+  if (!half && has('note')) needs.push(journalQ)
+  if (!half && has('contact_update', 'contact_remove', 'contact_log')) needs.push(contactsQ)
+  if (!half && has('goal')) needs.push(goalsQ)
+  const waiting = needs.some((q) => q.data === undefined)
+  const unread = needs.some((q) => q.data === undefined && q.isError)
+
   const save = async () => {
     setSaving(true)
     setError(false)
-    const w = planWrites(chosen, { today, now: nowMs(), habits, logs, journal, contacts, goals, gcal })
-    try {
-      // Primero los contactos nuevos: sus registros («he comido con…») necesitan el id.
-      const created = new Map<string, string>()
-      for (const c of w.contactsNew) created.set(norm(c.name), (await saveContact.mutateAsync(c)).id)
-      await Promise.all([
-        ...w.intake.map((row) => addIntake.mutateAsync(row)),
-        ...w.habits.map((h) => setLog.mutateAsync(h)),
-        ...w.journal.map((j) => upsertJournal.mutateAsync(j)),
-        ...w.contactPatches.map((p) => patchContact.mutateAsync(p)),
-        ...w.contactLogs.map((l) => {
+    const run = half ?? {
+      w: planWrites(chosen, { today, now: nowMs(), habits, logs, journal, contacts, goals, gcal }),
+      links,
+      created: new Map<string, string>(),
+      done: new Set<string>(),
+    }
+    const { w, created, done } = run
+    let failed = false
+    // Primero los contactos nuevos: sus registros («he comido con…») necesitan el id.
+    for (const c of w.contactsNew) {
+      const k = norm(c.name)
+      if (created.has(k)) continue
+      try {
+        created.set(k, (await saveContact.mutateAsync(c)).id)
+      } catch {
+        failed = true
+      }
+    }
+    if (!failed) {
+      const jobs: (() => Promise<unknown>)[] = [
+        ...w.intake.map((row) => () => addIntake.mutateAsync(row)),
+        ...w.habits.map((h) => () => setLog.mutateAsync(h)),
+        ...w.journal.map((j) => () => upsertJournal.mutateAsync(j)),
+        ...w.contactPatches.map((p) => () => patchContact.mutateAsync(p)),
+        ...w.contactLogs.map((l) => async () => {
           const id = l.contact_id ?? created.get(norm(l.contact_name))
-          if (!id) return Promise.resolve()
+          if (!id) return
           const last = contacts.find((c) => c.id === id)?.last_contact ?? null
-          return addContactLog.mutateAsync({ contact: { id, last_contact: last }, date: l.date, note: l.note })
+          await addContactLog.mutateAsync({ contact: { id, last_contact: last }, date: l.date, note: l.note })
         }),
-        ...w.contextNotes.map((t) => addContextNote.mutateAsync(t)),
-        ...links.map((l) => linkPlace.mutateAsync(l)),
-        ...w.tasks.map((t) => saveTask.mutateAsync(t)),
-        ...w.money.map((m) => createEntry.mutateAsync(m)),
-        ...w.weights.map((x) => logWeight.mutateAsync(x)),
-        ...w.workouts.map((input) => saveWorkout.mutateAsync({ input })),
-        ...w.sleep.map((n) => updateSleep.mutateAsync(n)),
-        ...w.events.map((input) => saveEvent.mutateAsync({ input })),
-        ...w.goals.map(({ goal_id, value }) => {
+        ...w.contextNotes.map((t) => () => addContextNote.mutateAsync(t)),
+        ...run.links.map((l) => () => linkPlace.mutateAsync(l)),
+        ...w.tasks.map((t) => () => saveTask.mutateAsync(t)),
+        ...w.money.map((m) => () => createEntry.mutateAsync(m)),
+        ...w.weights.map((x) => () => logWeight.mutateAsync(x)),
+        ...w.workouts.map((input) => () => saveWorkout.mutateAsync({ input })),
+        ...w.sleep.map((n) => () => updateSleep.mutateAsync(n)),
+        ...w.events.map((input) => () => saveEvent.mutateAsync({ input })),
+        ...w.goals.map(({ goal_id, value }) => async () => {
           const g = goals.find((x) => x.id === goal_id)
-          if (!g) return Promise.resolve()
-          return updateGoal.mutateAsync({ id: g.id, patch: valuePatch(g, value), entry: entryDraft(g.id, g.current_value, value, today, 'Captura rápida') })
+          if (!g) return
+          await updateGoal.mutateAsync({ id: g.id, patch: valuePatch(g, value), entry: entryDraft(g.id, g.current_value, value, today, 'Captura rápida') })
         }),
-      ])
+      ]
+      // El plan no cambia entre intentos, así que la posición identifica cada escritura.
+      const res = await Promise.allSettled(
+        jobs.map(async (job, i) => {
+          if (done.has(String(i))) return
+          await job()
+          done.add(String(i))
+        }),
+      )
+      failed = res.some((r) => r.status === 'rejected')
+    }
+    if (!failed) {
       playSfx('success')
       onDone()
-    } catch {
-      setError(true)
-      setSaving(false)
+      return
     }
+    // Si no se llegó a guardar nada, el siguiente intento empieza de cero (y se puede cambiar lo elegido).
+    setHalf(created.size + done.size > 0 ? run : null)
+    setError(true)
+    setSaving(false)
   }
 
   return (
     <Sheet open onClose={onClose} title="Apuntar">
       <div className="flex flex-col gap-3">
         <p className="text-xs text-subtle">«{said}»</p>
+        {/* Con una parte ya guardada no se cambia lo elegido: solo queda guardar lo que falta. */}
+        <fieldset disabled={half !== null} className="flex min-w-0 flex-col gap-3">
         {asked.map(({ name, choices, suggested }) => {
           const key = norm(name)
           const pick = picks[key]
@@ -408,14 +455,25 @@ function CaptureSheet({ today, said, result, onClose, onDone }: { today: string;
             </div>
           )
         })}
+        </fieldset>
         {result.unparsed && <p className="text-xs text-muted">Sin apuntar: {result.unparsed}</p>}
+        {unread && (
+          <div className="flex items-center gap-3">
+            <p role="alert" className="flex-1 text-xs text-danger">
+              No se han podido cargar los datos que ya tenías. Sin ellos se podría pisar algo: revisa la conexión.
+            </p>
+            <Button variant="secondary" onClick={() => needs.forEach((q) => q.data === undefined && void q.refetch())}>
+              Reintentar
+            </Button>
+          </div>
+        )}
         {error && (
           <p role="alert" className="text-xs text-danger">
-            No se pudo guardar todo. Revisa y vuelve a intentarlo.
+            {half ? 'Una parte ya está guardada. Vuelve a intentarlo para guardar solo lo que falta.' : 'No se pudo guardar. Vuelve a intentarlo.'}
           </p>
         )}
-        <Button onClick={save} disabled={(!chosen.length && !links.length) || saving}>
-          {saving ? 'Guardando…' : `Apuntar ${chosen.length + links.length || ''}`.trim()}
+        <Button onClick={save} disabled={(!chosen.length && !links.length) || saving || waiting}>
+          {saving ? 'Guardando…' : half ? 'Guardar lo que falta' : waiting && !unread ? 'Cargando…' : `Apuntar ${chosen.length + links.length || ''}`.trim()}
         </Button>
       </div>
     </Sheet>

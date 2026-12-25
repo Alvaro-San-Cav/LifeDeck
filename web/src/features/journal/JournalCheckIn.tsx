@@ -37,6 +37,14 @@ export function JournalCheckIn({ initialDate, className }: { initialDate?: ISODa
     if (!dirty.current) setDraft(entry?.note ?? '')
   }, [entry?.note, date])
 
+  const shown = useRef(date)
+  useEffect(() => {
+    shown.current = date
+  }, [date])
+
+  // Guardar la nota pendiente al cambiar de día o desmontar.
+  const pending = useRef<{ date: ISODate; text: string } | null>(null)
+
   const { mutate } = upsert
   const flush = useCallback(
     (d: ISODate, text: string) => {
@@ -45,13 +53,23 @@ export function JournalCheckIn({ initialDate, className }: { initialDate?: ISODa
       if (!dirty.current) return
       dirty.current = false
       const note = text.trim() ? text : null
-      mutate({ date: d, note }, { onSuccess: () => setSaved(true) })
+      mutate(
+        { date: d, note },
+        {
+          onSuccess: () => setSaved(true),
+          // Al fallar se recupera la nota guardada: lo que acabas de escribir vuelve al cuadro, sin guardar.
+          onError: () => {
+            if (shown.current !== d || dirty.current) return
+            dirty.current = true
+            pending.current = { date: d, text }
+            setDraft(text)
+          },
+        },
+      )
     },
     [mutate],
   )
 
-  // Guardar la nota pendiente al cambiar de día o desmontar.
-  const pending = useRef<{ date: ISODate; text: string } | null>(null)
   useEffect(() => {
     return () => {
       if (pending.current) flush(pending.current.date, pending.current.text)

@@ -58,7 +58,7 @@ flowchart LR
 | Interfaz | React 19, Vite, TypeScript, Tailwind 4, TanStack Query, React Router 7, Leaflet | `web/src` |
 | PWA | `vite-plugin-pwa` (injectManifest), service worker propio con Web Push | `web/src/sw.ts` |
 | API | Vercel Functions (Node), lógica pura en `_lib` con tests | `web/api` |
-| Datos | Supabase Postgres, 68 migraciones SQL, RLS en todas las tablas | `supabase/migrations` |
+| Datos | Supabase Postgres, 71 migraciones SQL, RLS en todas las tablas | `supabase/migrations` |
 | Trabajos programados | `pg_cron` → `pg_net` → Edge Functions (Deno) o endpoints `?op=cron` | `supabase/functions` |
 | IA | Claude (Anthropic SDK) para la captura rápida por texto/voz e informes | `web/api/_lib/capture.ts` |
 | Satélites | Widget Scriptable, skin Rainmeter, agente PowerShell de uso del PC | `scriptable/`, `rainmeter/`, `agent/` |

@@ -24,11 +24,20 @@ describe('rate limit', () => {
     expect(r?.headers.get('retry-after')).toBe('60')
     expect(await rateLimited(req('2.2.2.2'), s, 3, 60)).toBeNull()
   })
+  it('cada servicio lleva su contador; las subrutas y parámetros de uno comparten el suyo', async () => {
+    const s = memStore()
+    const at = (path: string) => new Request('https://x' + path, { headers: { 'x-vercel-forwarded-for': '1.1.1.1' } })
+    for (const p of ['/api/pc', '/api/pc']) expect(await rateLimited(at(p), s, 2, 60)).toBeNull()
+    expect((await rateLimited(at('/api/pc?op=x'), s, 2, 60))?.status).toBe(429)
+    expect(await rateLimited(at('/api/insights'), s, 2, 60)).toBeNull()
+    expect(await rateLimited(at('/api/spotify/callback'), s, 1, 60)).toBeNull()
+    expect((await rateLimited(at('/api/Spotify'), s, 1, 60))?.status).toBe(429)
+  })
   it('la IP se guarda hasheada, nunca en claro', async () => {
     const s = memStore()
     await rateLimited(req('9.9.9.9'), s)
     const [k] = [...s.keys.keys()]
-    expect(k).toBe(rateKey('9.9.9.9'))
+    expect(k).toBe(rateKey('9.9.9.9', 'widget'))
     expect(k).not.toContain('9.9.9.9')
   })
   it('primera IP de la cadena de proxies', () => {

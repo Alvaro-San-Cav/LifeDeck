@@ -1,9 +1,9 @@
 // Datos de Spotify: reproducciones (spotify_plays, sync de /api/spotify + exportación importada) y conexión OAuth.
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { fetchAllPages } from '../../lib/paginate'
+import { fetchAllPages, fetchPagesParallel } from '../../lib/paginate'
 import { isSupabaseConfigured, supabase } from '../../lib/supabase'
-import { TWIN_MS, inheritFromTwins, syncTwins } from './history'
+import { TWIN_MS, crossFormat, inheritFromTwins, syncTwins } from './history'
 import type { Play } from './types'
 
 type PlayRow = Play & { id: number; user_id: string }
@@ -124,11 +124,11 @@ type SyncedRow = Pick<PlayRow, 'id' | 'played_at' | 'track_id' | 'track' | 'albu
 export function useImportPlays() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: async ({ plays, onProgress }: { plays: Play[]; onProgress?: (done: number) => void }) => {
-      if (!plays.length) return 0
+    mutationFn: async ({ plays: incoming, onProgress }: { plays: Play[]; onProgress?: (done: number) => void }) => {
+      if (!incoming.length) return 0
       let lo = Infinity
       let hi = -Infinity
-      for (const p of plays) {
+      for (const p of incoming) {
         const t = Date.parse(p.played_at)
         if (t < lo) lo = t
         if (t > hi) hi = t
@@ -136,17 +136,19 @@ export function useImportPlays() {
       // La sync guarda played_at con milisegundos y la exportación al segundo: no chocan en
       // (user_id, played_at) y lo que la sync ya tenía quedaría duplicado. Se leen ANTES de guardar
       // (para heredar sus datos) y se borran DESPUÉS, para no perder nada si falla a medias.
-      const synced = await fetchAllPages<SyncedRow>((a, b) =>
+      // Lo ya importado también se lee: la misma escucha puede estar en el otro formato (ver crossFormat).
+      const stored = await fetchPagesParallel<SyncedRow & { source: string }>((a, b) =>
         db
           .from('spotify_plays')
-          .select('id, played_at, track_id, track, album, duration_ms, context')
-          .eq('source', 'api')
+          .select('id, played_at, track_id, track, album, duration_ms, context, source', { count: 'exact' })
           .gte('played_at', new Date(lo - TWIN_MS).toISOString())
           .lte('played_at', new Date(hi + TWIN_MS).toISOString())
           .order('played_at', { ascending: true })
           .range(a, b),
       )
-      const rows = inheritFromTwins(plays, synced)
+      const synced = stored.filter((r) => r.source === 'api')
+      const { plays, replaced } = crossFormat(incoming, stored.filter((r) => r.source !== 'api'))
+      const rows = inheritFromTwins(plays, [...synced, ...replaced])
       for (let i = 0; i < rows.length; i += IMPORT_CHUNK) {
         const { error } = await db
           .from('spotify_plays')
@@ -154,7 +156,7 @@ export function useImportPlays() {
         if (error) throw error
         onProgress?.(Math.min(rows.length, i + IMPORT_CHUNK))
       }
-      const ids = syncTwins(synced, plays).map((r) => r.id)
+      const ids = [...syncTwins(synced, plays), ...replaced].map((r) => r.id)
       for (let i = 0; i < ids.length; i += DELETE_CHUNK) {
         const { error } = await db.from('spotify_plays').delete().in('id', ids.slice(i, i + DELETE_CHUNK))
         if (error) throw error

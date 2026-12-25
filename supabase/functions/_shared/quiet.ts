@@ -21,3 +21,17 @@ export function inSleepQuiet(localMin: number, targetBed: string, targetWake: st
   const m = ((localMin % 1440) + 1440) % 1440
   return start < end ? m >= start && m < end : m >= start || m < end
 }
+
+/**
+ * Ventana hacia atrás (min) para los avisos con hora fija. Normalmente `windowMin`; en las primeras ejecuciones
+ * tras acabar el silencio se alarga hasta su inicio, para rescatar lo que tocaba mientras dormías (los envíos ya
+ * hechos no se repiten: quedan apuntados). Sin esto, un aviso puesto a la hora de levantarte no salía nunca.
+ */
+export function catchUpWindowMin(localMin: number, targetBed: string, targetWake: string, windowMin: number, marginMin = QUIET_MARGIN_MIN): number {
+  const start = (parseHHMM(targetBed) - marginMin + 1440) % 1440
+  const end = (parseHHMM(targetWake) + marginMin) % 1440
+  if (start === end) return windowMin
+  const since = (((localMin - end) % 1440) + 1440) % 1440
+  if (since >= windowMin) return windowMin
+  return Math.min(1440, ((end - start + 1440) % 1440) + since + 1)
+}

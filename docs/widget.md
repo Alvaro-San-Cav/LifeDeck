@@ -98,7 +98,8 @@ siempre abre Hoy.
 - Varios widgets que se refrescan a la vez reutilizan una respuesta de menos de 3 min.
 - El último resultado bueno se guarda en Scriptable. Si falla la red se pinta con «■ OFFLINE»; si el servidor
   respondió con error, con «■ CACHÉ». Si esos datos son de otro día, no se dan por buenos: contador `--/--`,
-  aviso «DATOS DE AYER» / «SIN SINCRONIZAR» y sin rachas. Con token inválido (401) se borra la caché.
+  aviso «DATOS DE AYER» / «SIN SINCRONIZAR» y sin rachas. El tamaño grande además quita lo que solo vale para
+  su día (parte, sueño, suplementos, tiempo) y usa la agenda del iPhone. Con token inválido (401) se borra la caché.
 
 ## Errores
 

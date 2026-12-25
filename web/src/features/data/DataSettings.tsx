@@ -7,6 +7,8 @@ import { todayLocal } from '../../lib/dates'
 import { Tile } from '../settings/Tile'
 import { fetchAllUserData, fetchLogsForCsv, restoreBackup, RestoreError, type RestoreStep } from './api'
 import {
+  EXTRA_NAMES,
+  EXTRA_TABLES,
   MAX_BACKUP_BYTES,
   backupFileName,
   buildBackup,
@@ -14,6 +16,7 @@ import {
   parseBackup,
   planRestore,
   type BackupSummary,
+  type ExtraTable,
   type RestorePlan,
 } from './backup'
 import { habitLogsToCsv } from './csv'
@@ -25,6 +28,7 @@ type Notice = { kind: 'ok' | 'error'; text: string } | null
 type Prepared = { file: File; kind: 'json' | 'csv'; okText: string } | null
 
 const STEP_LABELS: Record<RestoreStep, string> = {
+  ...(Object.fromEntries(EXTRA_NAMES.map((t) => [t, EXTRA_TABLES[t].label])) as Record<ExtraTable, string>),
   habits: 'hábitos',
   habit_logs: 'registros',
   goals: 'metas',
@@ -38,6 +42,8 @@ const STEP_LABELS: Record<RestoreStep, string> = {
 function plural(n: number, one: string, many: string) {
   return `${n.toLocaleString('es-ES')} ${n === 1 ? one : many}`
 }
+
+const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 
 export function DataSettings() {
   const queryClient = useQueryClient()
@@ -145,8 +151,10 @@ export function DataSettings() {
               </p>
             ) : (
               <p>
-                La copia incluye hábitos (también archivados), registros, metas, diario, sueño, finanzas y entrenos.
-                Guárdala en Archivos o iCloud.
+                La copia incluye hábitos (también archivados), registros, metas, diario, sueño, finanzas, entrenos,
+                contactos, lugares, libros, consumos, peso, tareas, horario y contexto para Claude. No incluye el
+                recorrido del mapa, el aire, el uso del ordenador ni los historiales de Spotify, Steam, YouTube y
+                Netflix. Guárdala en Archivos o iCloud.
               </p>
             )}
           </div>
@@ -215,12 +223,12 @@ export function DataSettings() {
       <RestoreSheet
         pending={pending}
         onClose={() => setPending(null)}
-        onDone={(summary) => {
+        onDone={(summary, notesLeftOut) => {
           setPending(null)
           void queryClient.invalidateQueries()
           setNotice({
             kind: 'ok',
-            text: `Copia restaurada: ${plural(summary.habits, 'hábito', 'hábitos')}, ${plural(summary.habitLogs, 'registro', 'registros')} y ${plural(summary.goals, 'meta', 'metas')}.`,
+            text: `Copia restaurada: ${plural(summary.habits, 'hábito', 'hábitos')}, ${plural(summary.habitLogs, 'registro', 'registros')} y ${plural(summary.goals, 'meta', 'metas')}.${notesLeftOut ? ` No caben ${plural(notesLeftOut, 'nota', 'notas')} de contexto (el máximo es 200): borra alguna y vuelve a restaurar.` : ''}`,
           })
         }}
       />
@@ -235,7 +243,7 @@ function RestoreSheet({
 }: {
   pending: { plan: RestorePlan; summary: BackupSummary; name: string } | null
   onClose: () => void
-  onDone: (summary: BackupSummary) => void
+  onDone: (summary: BackupSummary, notesLeftOut: number) => void
 }) {
   const [step, setStep] = useState<RestoreStep | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -245,9 +253,9 @@ function RestoreSheet({
     if (!pending) return
     setError(null)
     try {
-      await restoreBackup(pending.plan, setStep)
+      const { notesLeftOut } = await restoreBackup(pending.plan, setStep)
       setStep(null)
-      onDone(pending.summary)
+      onDone(pending.summary, notesLeftOut)
     } catch (e) {
       const cause = e instanceof RestoreError ? e.cause : e
       const where = e instanceof RestoreError ? ` (al guardar ${STEP_LABELS[e.step]})` : ''
@@ -286,6 +294,9 @@ function RestoreSheet({
             <SummaryRow label="Noches de sueño" value={s.sleepLogs} />
             <SummaryRow label="Apuntes de finanzas" value={s.financeEntries} />
             <SummaryRow label="Entrenos" value={s.workouts} />
+            {EXTRA_NAMES.filter((t) => s.extra[t] > 0).map((t) => (
+              <SummaryRow key={t} label={sentence(EXTRA_TABLES[t].label)} value={s.extra[t]} />
+            ))}
           </Group>
           <p className="px-1 text-[13px] leading-snug text-muted">
             Se añadirán o actualizarán estos datos. No se borra nada de lo que ya tienes; si un registro existe en

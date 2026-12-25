@@ -68,7 +68,7 @@ function History({ list }: { list: readonly BodyWeight[] }) {
   return (
     <div className="flex flex-col gap-1">
       <p className="text-[12px] text-subtle">
-        {list.length} {list.length === 1 ? 'pesaje' : 'pesajes'} · {counts.garmin} de Garmin · {counts.manual} a mano. Si hay dos el mismo día queda el último guardado.
+        {list.length} {list.length === 1 ? 'pesaje' : 'pesajes'} · {counts.garmin} de Garmin · {counts.manual} a mano. Si hay dos el mismo día, manda el tuyo.
       </p>
       <ul className="flex flex-col">
         {shown.map((w, i) => {

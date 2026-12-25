@@ -66,6 +66,19 @@ function readRefreshToken(acc: SpotifyAccount, cfg: SpotifyConfig): string {
   }
 }
 
+/**
+ * Access token nuevo. Si Spotify rota el refresh token se guarda aquí mismo, antes de pedir nada más: si lo siguiente
+ * falla (429, red), el viejo ya no vale y la cuenta quedaría desconectada.
+ */
+async function freshAccess(userId: string, acc: SpotifyAccount, store: SpotifyStore, cfg: SpotifyConfig, fetchFn: Fetch): Promise<string> {
+  const refresh = readRefreshToken(acc, cfg)
+  const { accessToken, newRefreshToken } = await refreshAccess(cfg, refresh, fetchFn)
+  if (newRefreshToken && newRefreshToken !== refresh) {
+    await store.updateAccount(userId, { refreshTokenEnc: encryptToken(newRefreshToken, cfg.secret) })
+  }
+  return accessToken
+}
+
 /** Trae lo nuevo de recently-played y lo guarda. Lanza SpotifyError('spotify_revoked') si hay que reconectar. */
 export async function syncUser(
   userId: string,
@@ -76,8 +89,7 @@ export async function syncUser(
 ): Promise<{ added: number }> {
   const acc = await store.getAccount(userId)
   if (!acc) throw new SpotifyError(404, 'not_connected')
-  const refresh = readRefreshToken(acc, cfg)
-  const { accessToken, newRefreshToken } = await refreshAccess(cfg, refresh, fetchFn)
+  const accessToken = await freshAccess(userId, acc, store, cfg, fetchFn)
   const rows = await recentlyPlayed(fetchFn, accessToken, acc.cursorMs)
   const added = rows.length ? await store.insertPlays(userId, rows) : 0
   // Solo instantes válidos: un NaN dejaría el cursor sin avanzar y repetiría las mismas 50 canciones.
@@ -88,7 +100,6 @@ export async function syncUser(
   await store.updateAccount(userId, {
     lastSyncAt: new Date(now).toISOString(),
     ...(maxMs ? { cursorMs: maxMs } : {}),
-    ...(newRefreshToken && newRefreshToken !== refresh ? { refreshTokenEnc: encryptToken(newRefreshToken, cfg.secret) } : {}),
   })
   return { added }
 }
@@ -148,12 +159,7 @@ export async function handleSpotifyRequest(req: Request, store: SpotifyStore, cf
       if (!TOP_RANGES.includes(range)) return json({ error: 'invalid_range' }, 400)
       const acc = await store.getAccount(userId)
       if (!acc) return json({ error: 'not_connected' }, 409)
-      const refresh = readRefreshToken(acc, cfg)
-      const { accessToken, newRefreshToken } = await refreshAccess(cfg, refresh, fetchFn)
-      // Si Spotify rota el refresh token también aquí, hay que guardarlo (como en syncUser) o la cuenta caduca.
-      if (newRefreshToken && newRefreshToken !== refresh) {
-        await store.updateAccount(userId, { refreshTokenEnc: encryptToken(newRefreshToken, cfg.secret) })
-      }
+      const accessToken = await freshAccess(userId, acc, store, cfg, fetchFn)
       return json(await top(fetchFn, accessToken, range))
     }
   } catch (e) {

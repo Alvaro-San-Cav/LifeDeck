@@ -95,12 +95,13 @@ export function useAddContactLog() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: async ({ contact, date, note }: { contact: Pick<Contact, 'id' | 'last_contact'>; date: string; note?: string | null }) => {
-      const { error } = await db.from('contact_logs').insert({ contact_id: contact.id, date, note: note?.trim() ? note.trim().slice(0, 1000) : null } as never)
-      if (error) throw error
+      // La ficha primero: repetirla no cambia nada, así que si algo falla se puede reintentar sin duplicar el registro.
       if (!contact.last_contact || date > contact.last_contact) {
         const r = await db.from('contacts').update({ last_contact: date } as never).eq('id', contact.id)
         if (r.error) throw r.error
       }
+      const { error } = await db.from('contact_logs').insert({ contact_id: contact.id, date, note: note?.trim() ? note.trim().slice(0, 1000) : null } as never)
+      if (error) throw error
     },
     onSettled: (_d, _e, v) => {
       qc.invalidateQueries({ queryKey: contactKeys.list })
@@ -152,7 +153,9 @@ export function useImportContacts() {
         const own = id ? byId.get(id) : undefined
         if (own) {
           const { dates: _d, last_contact: _l, via_id: _v, ...rest } = c
-          const row = { ...rest, via_id: null, via_label: via_name ? c.via_label : null, updated_at: new Date().toISOString() }
+          const row: Partial<typeof rest> & Record<string, unknown> = { ...rest, via_id: null, via_label: via_name ? c.via_label : null, updated_at: new Date().toISOString() }
+          // Los .vcf descargados antes no llevaban la dirección: que falte no significa que la hayas quitado.
+          if (row.address === null) delete row.address
           const { error } = await db.from('contacts').update(row as never).eq('id', own.id)
           if (error) throw error
           ids.delete(norm(own.name))

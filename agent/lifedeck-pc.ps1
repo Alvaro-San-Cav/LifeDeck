@@ -148,7 +148,9 @@ if (-not $created) { return }
 $pending = @{}
 if (Test-Path $QueuePath) {
   try {
-    foreach ($q in @(Get-Content $QueuePath -Raw | ConvertFrom-Json)) {
+    # Primero a una variable: en PowerShell 5.1, @(... | ConvertFrom-Json) da la lista entera como un solo elemento.
+    $saved = Get-Content $QueuePath -Raw | ConvertFrom-Json
+    foreach ($q in $saved) {
       if ($q.kind -and $q.start -and $q.end) {
         $pending["$($q.kind)|$($q.start)"] = @{ kind = $q.kind; start = [DateTime]::Parse($q.start).ToUniversalTime(); end = [DateTime]::Parse($q.end).ToUniversalTime() }
       }
@@ -259,6 +261,8 @@ try {
 
     $ticks++
     if ($ticks % $UploadEveryTicks -eq 0) { Send-Pending }
+    # En disco a cada muestra: si el proceso se corta de golpe, el finally de abajo no llega a ejecutarse.
+    elseif ($pending.Count) { try { Save-Queue } catch { Write-Log "no se pudo guardar la cola: $_" } }
     if ($ticks % $GarminEveryTicks -eq 1) { Update-GarminToken }
     Start-Sleep -Seconds $TickSeconds
   }

@@ -120,7 +120,7 @@ export const TWIN_MS = 90_000
  * escucha contaría dos veces. Gana la exportación, que sabe lo escuchado de verdad (ms_played).
  * Si played_at es idéntico no hay gemela: el upsert ignoró la importada y la de la sync es la única fila.
  */
-export function syncTwins<T extends Pick<Play, 'played_at' | 'track_id' | 'track'>>(synced: readonly T[], imported: readonly Play[]): T[] {
+export function syncTwins<T extends Pick<Play, 'played_at' | 'track_id' | 'track'>>(synced: readonly T[], imported: readonly Pick<Play, 'played_at' | 'track_id' | 'track'>[]): T[] {
   if (!synced.length) return []
   let lo = Infinity
   let hi = -Infinity
@@ -202,7 +202,32 @@ export function inheritFromTwins(imported: readonly Play[], synced: readonly Twi
   })
 }
 
+/** ¿Hora exacta al minuto? Así vienen los «Datos de la cuenta»; el historial ampliado va al segundo. */
+export const minuteOnly = (p: Pick<Play, 'played_at'>) => Date.parse(p.played_at) % 60_000 === 0
+
+/**
+ * Entre los dos formatos la misma escucha lleva horas distintas (18:23:00 y 18:23:41) y contaría dos veces. Gana la del
+ * historial ampliado. `incoming` = lo que se importa; `saved` = lo ya importado antes de esas fechas.
+ * - `plays`: lo que hay que guardar (sin las de «Datos de la cuenta» que ya están en el ampliado guardado).
+ * - `replaced`: filas guardadas de «Datos de la cuenta» que el ampliado que llega sustituye.
+ */
+export function crossFormat<T extends Pick<Play, 'played_at' | 'track_id' | 'track'>>(incoming: readonly Play[], saved: readonly T[]): { plays: Play[]; replaced: T[] } {
+  const isAccount = (p: Play) => p.track_id === null && minuteOnly(p)
+  const precise = saved.filter((r) => !minuteOnly(r))
+  const known = new Set(syncTwins(incoming.filter(isAccount), precise as readonly Pick<Play, 'played_at' | 'track_id' | 'track'>[]))
+  const times = new Set(incoming.map((p) => Date.parse(p.played_at)))
+  return {
+    plays: incoming.filter((p) => !known.has(p)),
+    // Una guardada con la misma hora que otra que llega no se toca: el upsert ignora la nueva y es la única fila.
+    replaced: syncTwins(saved.filter((r) => minuteOnly(r) && !times.has(Date.parse(r.played_at))), incoming.filter((p) => !isAccount(p))),
+  }
+}
+
 /** Junta varios archivos (un año por archivo en el historial ampliado), sin duplicados y en orden. */
 export function mergeFiles(results: ParseResult[]): Play[] {
-  return dedupe(results.flatMap((r) => (r.ok ? r.plays : [])))
+  const of = (kind: 'extended' | 'account') => dedupe(results.flatMap((r) => (r.ok && r.kind === kind ? r.plays : [])))
+  const extended = of('extended')
+  const account = of('account')
+  const twins = new Set(syncTwins(account, extended))
+  return dedupe([...extended, ...account.filter((p) => !twins.has(p))])
 }

@@ -206,6 +206,22 @@ describe('eWeLink: sondeo', () => {
     expect(state.acc?.quotaUsed).toBe(104)
   })
 
+  it('refresh rechazado porque otra ejecución ya lo renovó: usa el nuevo y no borra la cuenta', async () => {
+    const { store, state } = makeStore({ atExpiresAt: '2026-11-26T11:00:00Z' })
+    const { fetchFn } = makeFetch({
+      '/v2/user/refresh': () => {
+        // La otra ejecución guarda sus tokens justo después de que eWeLink rechace el viejo.
+        setTimeout(() => Object.assign(state.acc!, { accessTokenEnc: encryptToken('AT9', SECRET), refreshTokenEnc: encryptToken('RT9', SECRET), atExpiresAt: '2026-12-26T00:00:00Z' }), 50)
+        return { body: { error: 401, msg: 'rt' } }
+      },
+      '/v2/device/thing': (_u, init) =>
+        (init.headers as Record<string, string>).Authorization === 'Bearer AT9' ? things() : { body: { error: 401, msg: 'token' } },
+    })
+    expect((await pollUser('u1', store, CFG, fetchFn, NOW)).added).toBe(1)
+    expect(state.deleted).toBe(false)
+    expect(decryptToken(state.acc!.refreshTokenEnc, SECRET)).toBe('RT9')
+  })
+
   it('refresh rechazado: borra la cuenta (hay que reconectar)', async () => {
     const { store, state } = makeStore({ atExpiresAt: '2026-11-26T11:00:00Z' })
     const { fetchFn } = makeFetch({ '/v2/user/refresh': () => ({ body: { error: 401, msg: 'rt' } }) })

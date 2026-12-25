@@ -44,6 +44,12 @@ describe('ayudas', () => {
     expect(cleanTranscript('Subtítulos realizados por la comunidad de Amara.org')).toBe('')
     expect(cleanTranscript('Café a las ocho')).toBe('Café a las ocho')
   })
+  it('una frase inventada al final no se lleva la nota entera', () => {
+    expect(cleanTranscript('He comido con Marta. ¡Suscríbete al canal!')).toBe('He comido con Marta.')
+    expect(cleanTranscript('He comido con Marta Subtítulos realizados por la comunidad de Amara.org')).toBe('He comido con Marta')
+    expect(cleanTranscript('Ver la peli con subtítulos por la noche')).toBe('Ver la peli con subtítulos por la noche')
+    expect(cleanTranscript('Gracias por ver el vídeo.')).toBe('')
+  })
   it('sin nombres no hay pista', () => {
     expect(transcribePrompt([])).toBe('')
   })

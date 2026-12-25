@@ -1,5 +1,6 @@
 import {
   BACKUP_VERSION,
+  EXTRA_NAMES,
   backupFileName,
   buildBackup,
   chunk,
@@ -249,5 +250,68 @@ describe('finanzas, entrenos y resúmenes', () => {
     expect(plan.workouts).toEqual([])
     expect(plan.imported_workouts).toEqual([])
     expect(summary.exportOnly).toBe(0)
+  })
+})
+
+describe('resto de tablas (contactos, libros, consumos…)', () => {
+  const extras = () => ({
+    ...sample(),
+    contacts: [
+      { id: U(80), user_id: USER, name: 'Ana', via_id: U(81), likes: ['té'] },
+      { id: U(81), user_id: USER, name: 'Luis', via_id: U(99) },
+    ],
+    contact_logs: [
+      { id: U(82), user_id: USER, contact_id: U(80), date: '2026-01-05', note: 'café' },
+      { id: U(83), user_id: USER, contact_id: U(99), date: '2026-01-05', note: null },
+    ],
+    places: [{ id: U(84), user_id: USER, name: 'Casa', lat: 40, lon: -3, contact_id: U(99) }],
+    books: [{ id: U(85), user_id: USER, title: 'Libro' }],
+    book_progress: [{ book_id: U(85), user_id: USER, date: '2026-01-05', page: 10 }],
+    book_goals: [{ user_id: USER, year: 2026, target: 12 }],
+    intake_logs: [{ id: U(86), user_id: USER, substance: 'caffeine', kind: 'coffee', amount: '95.00', taken_at: '2026-01-05T08:00:00Z' }],
+    body_weights: [{ user_id: USER, date: '2026-01-05', weight_kg: 78.4 }],
+    agenda_tasks: [{ id: U(87), user_id: USER, title: 'Pan', date: null }],
+    user_context_notes: [{ id: U(88), user_id: USER, text: 'Teletrabajas' }],
+    work_schedule: [{ user_id: USER, blocks: {}, use_holidays: true }],
+    athlete_profile: [{ user_id: USER, max_hr: 190, garmin_synced_at: 'x' }],
+  })
+
+  it('ida y vuelta: todas las tablas, sin user_id, sin huérfanas ni enlaces rotos', () => {
+    const v = parseBackup(JSON.stringify(buildBackup(extras() as unknown as BackupData)))
+    expect(v.ok).toBe(true)
+    if (!v.ok) return
+    const { plan, summary } = planRestore(v.backup)
+    for (const t of EXTRA_NAMES) {
+      expect(plan.extra[t], t).toHaveLength(t === 'contacts' ? 2 : 1)
+      for (const r of plan.extra[t]) expect(r).not.toHaveProperty('user_id')
+    }
+    expect(plan.extra.contacts).toEqual([{ id: U(80), name: 'Ana', via_id: U(81), likes: ['té'] }, { id: U(81), name: 'Luis', via_id: null }])
+    expect(plan.extra.places[0].contact_id).toBeNull()
+    expect(plan.extra.athlete_profile[0]).toEqual({ max_hr: 190 })
+    expect(summary.skipped).toBe(1) // el registro de un contacto que no está
+  })
+
+  it('señala la fila errónea y admite copias antiguas sin estas tablas', () => {
+    const bad = extras()
+    bad.contacts[1].name = ''
+    expect(validateBackup(buildBackup(bad as unknown as BackupData))).toEqual({ ok: false, error: 'Dato no válido en «contactos» (fila 2, campo name).' })
+    const { plan, summary } = planRestore(buildBackup(sample()))
+    expect(plan.extra.contacts).toEqual([])
+    expect(summary.skipped).toBe(0)
+  })
+
+  it('conserva el seguimiento automático, el sueño de Garmin y los avisos apagados', () => {
+    const data = sample()
+    Object.assign(data.habits[0], { auto: 'steps', auto_param: '8000' })
+    Object.assign(data.habit_logs[0], { auto: true })
+    Object.assign(data.goals[0], { auto: 'weight' })
+    Object.assign(data.sleep_logs[0], { source: 'garmin', garmin: { total_s: 1 } })
+    data.sleep_settings = [{ air_alert: false, weekly_report: false, advice_alert: false, morning_brief: false }] as unknown as BackupData['sleep_settings']
+    const { plan } = planRestore(buildBackup(data))
+    expect(plan.habits[0]).toMatchObject({ auto: 'steps', auto_param: '8000' })
+    expect(plan.habit_logs[0]).toMatchObject({ auto: true })
+    expect(plan.goals[0]).toMatchObject({ auto: 'weight' })
+    expect(plan.sleep_logs[0]).toMatchObject({ source: 'garmin', garmin: { total_s: 1 } })
+    expect(plan.sleep_settings[0]).toEqual({ air_alert: false, weekly_report: false, advice_alert: false, morning_brief: false })
   })
 })

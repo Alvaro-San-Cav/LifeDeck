@@ -177,6 +177,18 @@ describe('tareas, dinero, peso, objetivos y quitar datos', () => {
     expect(w.contactPatches).toEqual([])
   })
 
+  it('quitar va por palabras enteras: «chocolate» no se lleva «té»', () => {
+    const c = { ...oscar, likes: ['té', 'cine', 'el café solo'] }
+    const quitar = (text: string): CaptureAction => ({ type: 'contact_remove', contact_id: 'j1', contact_name: 'Óscar Navarro', field: 'likes', text })
+    const plan = (text: string) => planWrites([quitar(text)], { ...ctx, contacts: [c] }).contactPatches
+    expect(plan('chocolate')).toEqual([])
+    expect(plan('Te')).toEqual([{ id: 'j1', patch: { likes: ['cine', 'el café solo'] } }])
+    expect(plan('café')).toEqual([{ id: 'j1', patch: { likes: ['té', 'cine'] } }])
+    // La confirmación enseña lo que se quita de verdad.
+    expect(actionLabel(quitar('café'), HABITS, [c]).what).toBe('Óscar Navarro · quitar le gusta: el café solo')
+    expect(actionLabel(quitar('chocolate'), HABITS, [c])).toEqual({ what: 'Óscar Navarro · quitar le gusta: chocolate', detail: 'no está en su ficha' })
+  })
+
   it('etiquetas legibles', () => {
     const l = (a: CaptureAction) => actionLabel(a, HABITS, [oscar], { goals: [goal], today: TODAY })
     expect(l(acts[0])).toEqual({ what: 'Llamar al dentista', detail: 'tarea · sin fecha' })
@@ -184,7 +196,7 @@ describe('tareas, dinero, peso, objetivos y quitar datos', () => {
     expect(l(acts[1])).toEqual({ what: 'Gasto: 12,50 € · Súper', detail: 'Comida' })
     expect(l(acts[3]).what).toBe('Peso: 78,4 kg')
     expect(l(acts[4])).toEqual({ what: 'Correr 100 km', detail: '+5 km · 45 de 100' })
-    expect(l(acts[6]).what).toBe('Óscar Navarro · quitar le gusta: sushi')
+    expect(l(acts[6]).what).toBe('Óscar Navarro · quitar le gusta: Sushi') // como está en la ficha
     expect(l(acts[7]).what).toBe('Óscar Navarro · quitar trabajo: Correos')
   })
 })

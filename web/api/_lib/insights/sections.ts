@@ -177,7 +177,7 @@ export const SECTIONS: Record<string, Section> = {
     ],
   },
   agenda: {
-    about: 'Tareas de la agenda (título, notas, fecha, hora, hecha).',
+    about: 'Tareas de la agenda con fecha en el periodo (título, notas, fecha, hora, hecha). Las de la bandeja sin fecha no salen.',
     parts: [{ key: 'agenda_tasks', table: 'agenda_tasks', columns: 'title, notes, date, time, done_at, created_at', time: d('date') }],
   },
   contacts: {

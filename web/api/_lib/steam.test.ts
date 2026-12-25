@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { handleSteamRequest, type SteamAccount, type SteamStore } from './handleSteam'
+import { handleSteamRequest, syncUser, type SteamAccount, type SteamStore } from './handleSteam'
 import { mergeGames, ownedGames, parseProfileInput, playtimeDiff, storeSearch, type SteamGame } from './steam'
 import { STEAM_OPENID } from './steamOpenId'
 
@@ -66,8 +66,12 @@ function store(acc = true, verified = true): SteamStore & { rows: unknown[] } {
     getTotals: async () => new Map([[1, 100]]),
     addManual: vi.fn(async () => {}),
     deleteManual: vi.fn(async () => {}),
-    upsertGames: async () => {},
-    insertPlaytime: async (_u, r) => void rows.push(...r),
+    applySync: async (_u, s) => {
+      if (s.prevSyncAt !== (account?.lastSyncAt ?? null)) return false
+      rows.push(...s.rows)
+      if (account) account = { ...account, lastSyncAt: s.at }
+      return true
+    },
     accountUsers: async () => ['u1'],
     cronOk: async (s) => s === 'secret',
   }
@@ -120,6 +124,14 @@ const openIdFetch = (valid: boolean, games: unknown = { games: [{ appid: 1, name
   }) as unknown as typeof fetch
 
 describe('handleSteamRequest', () => {
+  it('dos syncs a la vez (cron y abrir la página) guardan los minutos una sola vez', async () => {
+    const s = store()
+    const f = steamFetch({ games: [{ appid: 1, name: 'A', playtime_forever: 130 }] })
+    const now = Date.parse('2026-11-16T20:00:00Z')
+    const r = await Promise.all([syncUser('u1', s, KEY, f, now), syncUser('u1', s, KEY, f, now)])
+    expect(s.rows).toHaveLength(1)
+    expect(r.map((x) => x.minutes).sort((a, b) => a - b)).toEqual([0, 30])
+  })
   it('sin JWT: 401; sin clave: status dice no configurado', async () => {
     expect((await handleSteamRequest(req('status', 'GET', undefined, ''), store(), KEY, steamFetch({}))).status).toBe(401)
     const r = await handleSteamRequest(req('status'), store(), null, steamFetch({}))

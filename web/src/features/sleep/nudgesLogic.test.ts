@@ -15,6 +15,7 @@ import {
   watchSource,
   workoutEnd,
   isDriving,
+  mutedBySleep,
   MOVING_MOTIONS,
   type StepSnap,
   workoutRecent,
@@ -435,5 +436,19 @@ describe('pcSource (agente del ordenador)', () => {
     expect(run(watch(10))).toBe(41) // 12:04-12:20 quieto: la racha sigue desde las 11:39
     expect(run(watch(200))).toBe(0)
     expect(run(watch(10, '12:10'))).toBe(0) // el reloj aún no cubre todo el hueco
+  })
+})
+
+describe('mutedBySleep', () => {
+  const at = (evening_summary_time: string) => ({ ...S, target_bed: '23:30', target_wake: '07:30', evening_summary_time })
+  it('la rutina de sueño nunca se calla; lo demás, sí', () => {
+    expect(mutedBySleep('bedtime_late', at('21:30'))).toBe(false)
+    expect(mutedBySleep('stand_up', at('21:30'))).toBe(true)
+  })
+  it('el resumen solo se calla si lo has puesto a una hora en la que duermes', () => {
+    // 23:00: dentro del margen previo o de la hora adelantada por deuda, pero antes de dormir.
+    expect(mutedBySleep('evening_summary', at('21:30'))).toBe(false)
+    expect(mutedBySleep('evening_summary', at('23:00'))).toBe(false)
+    expect(mutedBySleep('evening_summary', at('23:45'))).toBe(true)
   })
 })

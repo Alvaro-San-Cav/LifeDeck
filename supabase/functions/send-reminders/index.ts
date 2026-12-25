@@ -3,15 +3,17 @@
 // Deploy: supabase functions deploy send-reminders --no-verify-jwt   (ver docs/push.md)
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import webpush from 'npm:web-push@3'
-import { inSleepQuiet } from '../_shared/quiet.ts'
+import { catchUpWindowMin, inSleepQuiet } from '../_shared/quiet.ts'
 import {
   type ReminderHabit,
   filterPending,
   findCandidates,
   key,
+  parseTimeToMinutes,
   reminderPayload,
   shouldReleaseClaim,
   type PushResult,
+  WINDOW_MINUTES,
 } from './logic.ts'
 
 /** Minutos del día en la zona del usuario. */
@@ -61,7 +63,7 @@ Deno.serve(async (req) => {
     // 1. Hábitos con recordatorio activo.
     const { data: habits, error: habitsErr } = await db
       .from('habits')
-      .select('id, user_id, name, emoji, type, target_qty, unit, days_of_week, reminder_time')
+      .select('id, user_id, name, emoji, type, target_qty, unit, days_of_week, reminder_time, created_at')
       .not('reminder_time', 'is', null)
       .neq('type', 'avoid')
       .eq('archived', false)
@@ -77,11 +79,21 @@ Deno.serve(async (req) => {
     if (profErr) throw profErr
     const tzByUser = new Map<string, string>((profiles ?? []).map((p) => [p.id as string, p.timezone as string]))
 
+    // 2b. Horas de sueño: de noche no se avisa (_shared/quiet.ts) y al acabar el silencio se rescata lo que tocaba.
+    const { data: sleepRows, error: sleepErr } = await db
+      .from('sleep_settings')
+      .select('user_id, target_bed, target_wake')
+      .in('user_id', userIds)
+    if (sleepErr) console.error('sleep_settings', sleepErr.message)
+    const sleepBy = new Map((sleepRows ?? []).map((r) => [r.user_id as string, r as { target_bed: string | null; target_wake: string | null }]))
+    const hoursOf = (u: string) => ({ bed: sleepBy.get(u)?.target_bed ?? '23:30', wake: sleepBy.get(u)?.target_wake ?? '07:30' })
+
     // 3. Ventana horaria + día programado.
     const candidates = findCandidates(
       habits.map((h) => ({ ...h, target_qty: Number(h.target_qty) }) as ReminderHabit),
       tzByUser,
       now,
+      (u, localMin) => catchUpWindowMin(localMin, hoursOf(u).bed, hoursOf(u).wake, WINDOW_MINUTES),
     )
     if (!candidates.length) return json({ ok: true, candidates: 0, sent: 0 })
 
@@ -105,20 +117,14 @@ Deno.serve(async (req) => {
     const due = filterPending(candidates, logValues, sent, skippedDays)
     if (!due.length) return json({ ok: true, candidates: candidates.length, sent: 0 })
 
-    // 4b. Silencio mientras duermes (_shared/quiet.ts): no se reclama, así sale al acabar si aún toca.
-    const dueUsers = [...new Set(due.map((c) => c.habit.user_id))]
-    const { data: sleepRows, error: sleepErr } = await db
-      .from('sleep_settings')
-      .select('user_id, target_bed, target_wake')
-      .in('user_id', dueUsers)
-    if (sleepErr) console.error('sleep_settings', sleepErr.message)
-    const sleepBy = new Map((sleepRows ?? []).map((r) => [r.user_id as string, r as { target_bed: string | null; target_wake: string | null }]))
-    const asleep = (u: string) => {
-      const r = sleepBy.get(u)
-      const local = localMinutes(tzByUser.get(u) || 'Europe/Madrid', now)
-      return inSleepQuiet(local, r?.target_bed ?? '23:30', r?.target_wake ?? '07:30')
+    // 4b. Silencio mientras duermes: no se reclama, así sale al acabar si aún toca. Lo que tocaba justo antes de
+    // empezar el silencio (22:50 con silencio desde las 23:00) sale en esta ejecución, no a la mañana siguiente.
+    const muted = (c: (typeof due)[number]) => {
+      const { bed, wake } = hoursOf(c.habit.user_id)
+      const local = localMinutes(tzByUser.get(c.habit.user_id) || 'Europe/Madrid', now)
+      return inSleepQuiet(local, bed, wake) && inSleepQuiet(parseTimeToMinutes(c.habit.reminder_time), bed, wake)
     }
-    const pending = due.filter((c) => !asleep(c.habit.user_id))
+    const pending = due.filter((c) => !muted(c))
     if (!pending.length) return json({ ok: true, candidates: candidates.length, quiet: due.length, sent: 0 })
 
     // 5. Suscripciones de los usuarios afectados.

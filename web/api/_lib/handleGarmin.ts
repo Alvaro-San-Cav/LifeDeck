@@ -15,8 +15,8 @@ import {
   type GarminWorkoutRow,
 } from './garmin.ts'
 import { SLEEP_PARSER_VERSION, fetchSleep, sleepRange, type GarminSleepRow } from './garminSleep.ts'
-import { dailyRange, fetchDaily, type GarminDailyRow } from './garminDaily.ts'
-import { fetchHr, hrDays, type GarminHrRow } from './garminHr.ts'
+import { dailyRange, fetchDaily, type GarminDailyPatch } from './garminDaily.ts'
+import { emptyHrRows, fetchHr, hrDays, hrSince, type GarminHrRow, type SavedHrDay } from './garminHr.ts'
 import { handleGarminCron, type GarminLiveStore } from './garminLive.ts'
 import { dropGarminToken, getGarminToken, tokenUsableUntil, type TokenCacheStore } from './garminTokenCache.ts'
 import { handleGarminRelay, type GarminRelayStore } from './garminRelay.ts'
@@ -39,6 +39,8 @@ export interface GarminAccount {
   activityParserVersion?: number
   /** Versión del último backfill completo de pesajes; < WEIGHT_SYNC_VERSION lo repite. */
   weightSyncVersion?: number
+  /** Último día hasta el que Garmin contestó entero a los datos diarios; null: se traen 90 días. */
+  dailySyncedTo?: string | null
   /** Token de acceso cifrado y reutilizable hasta tokenExpiresAt (ISO). */
   tokenEnc?: string | null
   tokenExpiresAt?: string | null
@@ -61,7 +63,7 @@ export interface GarminStore
   updateAccount(
     userId: string,
     patch: Partial<
-      Pick<GarminAccount, 'lastSyncAt' | 'backfillDone' | 'keyExpiresAt' | 'sleepBackfillDone' | 'sleepBackfillVersion' | 'activityParserVersion' | 'weightSyncVersion'>
+      Pick<GarminAccount, 'lastSyncAt' | 'backfillDone' | 'keyExpiresAt' | 'sleepBackfillDone' | 'sleepBackfillVersion' | 'activityParserVersion' | 'weightSyncVersion' | 'dailySyncedTo'>
     >,
   ): Promise<void>
   deleteAccount(userId: string): Promise<void>
@@ -83,11 +85,12 @@ export interface GarminStore
   /** Último pesaje guardado (body_weights), o null. */
   latestWeightDate?(userId: string): Promise<string | null>
   upsertWeights?(userId: string, rows: GarminWeightRow[]): Promise<void>
-  /** Último día con datos diarios (garmin_daily), o null. */
+  /** Último día con pasos guardados (garmin_daily), o null. */
   latestDailyDate?(userId: string): Promise<string | null>
-  upsertDaily?(userId: string, rows: GarminDailyRow[]): Promise<void>
-  /** Último día con pulso continuo guardado (garmin_hr), o null. */
-  latestHrDate?(userId: string): Promise<string | null>
+  /** Solo toca las columnas que trae cada fila. */
+  upsertDaily?(userId: string, rows: GarminDailyPatch[]): Promise<void>
+  /** Días con pulso continuo guardado (garmin_hr) desde `since`. */
+  hrSaved?(userId: string, since: string): Promise<SavedHrDay[]>
   upsertHr?(userId: string, rows: GarminHrRow[]): Promise<void>
 }
 
@@ -348,24 +351,28 @@ export async function handleGarminRequest(
       }
       // Datos de cada día (pasos, pulso, estrés, Body Battery, HRV): nunca rompen la sync.
       let daily = 0
+      const dailyPatch: { dailySyncedTo?: string } = {}
       if (store.latestDailyDate && store.upsertDaily) {
         try {
-          const r = dailyRange(await store.latestDailyDate(userId), started)
+          const r = dailyRange(acc.dailySyncedTo ?? null, await store.latestDailyDate(userId), started)
           const { rows, errors } = await fetchDaily(fetchFn, token, r.start, r.end)
           if (rows.length) await store.upsertDaily(userId, rows)
           daily = rows.length
           console.log('garmin daily', `${r.start}..${r.end}`, `rows=${rows.length}`)
           if (errors.length) console.error('garmin daily', errors.join('; '))
+          else dailyPatch.dailySyncedTo = lastSyncAt.slice(0, 10)
         } catch (e) {
           if (e instanceof GarminError && e.message === 'garmin_key_invalid') throw e
           console.error('garmin daily store', e instanceof GarminError ? `${e.status} ${e.message}` : e instanceof Error ? e.message : 'unknown')
         }
       }
       // Pulso continuo (una petición por día, máx. 14 por sync): nunca rompe la sync.
-      if (store.latestHrDate && store.upsertHr) {
+      if (store.hrSaved && store.upsertHr) {
         try {
-          const days = hrDays(await store.latestHrDate(userId), started)
-          const { rows, errors } = days.length ? await fetchHr(fetchFn, token, days) : { rows: [], errors: [] }
+          const saved = await store.hrSaved(userId, hrSince(started))
+          const days = hrDays(saved, started)
+          const { rows: read, empty, errors } = await fetchHr(fetchFn, token, days)
+          const rows = [...read, ...emptyHrRows(empty, saved, started)]
           if (rows.length) await store.upsertHr(userId, rows)
           if (days.length) console.log('garmin hr', `${days[0]}..${days[days.length - 1]}`, `rows=${rows.length}`)
           if (errors.length) console.error('garmin hr', errors.slice(0, 3).join('; '))
@@ -382,7 +389,7 @@ export async function handleGarminRequest(
           console.error('garmin profile store', e instanceof Error ? e.message : 'unknown')
         }
       }
-      await store.updateAccount(userId, { lastSyncAt, backfillDone: true, activityParserVersion: ACTIVITY_PARSER_VERSION, ...sleepPatch, ...weightPatch })
+      await store.updateAccount(userId, { lastSyncAt, backfillDone: true, activityParserVersion: ACTIVITY_PARSER_VERSION, ...sleepPatch, ...weightPatch, ...dailyPatch })
       return json({ imported, updated, sleep, vo2, daily, more: false, last_sync_at: lastSyncAt, backfill_done: true })
     }
     return json({ imported, updated, sleep: 0, more: true, cursor: start, last_sync_at: acc.lastSyncAt, backfill_done: acc.backfillDone })

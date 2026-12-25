@@ -16,6 +16,8 @@ type AccountRow = {
   activity_parser_version?: number | null
   /** Columna opcional (migración 0025). */
   weight_sync_version?: number | null
+  /** Columna opcional (migración 0071). */
+  daily_synced_to?: string | null
   /** Columnas opcionales (migración 0065). */
   token_enc?: string | null
   token_expires_at?: string | null
@@ -25,9 +27,20 @@ type AccountRow = {
 
 const VERSION_COL = 'sleep_backfill_version'
 
-/** ¿El error es que la columna sleep_backfill_version aún no existe (migración sin aplicar)? */
-function missingVersionColumn(error: { message?: string; code?: string } | null): boolean {
-  return Boolean(error && (error.message ?? '').includes(VERSION_COL))
+/** Columnas que pueden no existir todavía (migración sin aplicar): sin ellas se guarda lo demás. */
+const OPTIONAL_COLS = [VERSION_COL, 'daily_synced_to']
+
+type DbError = { message?: string; code?: string } | null
+
+/** Escribe la fila; si falla porque falta una columna opcional, reintenta sin ella. */
+async function writeAccount(row: Record<string, unknown>, write: (row: Record<string, unknown>) => PromiseLike<{ error: DbError }>): Promise<void> {
+  for (;;) {
+    const { error } = await write(row)
+    if (!error) return
+    const missing = OPTIONAL_COLS.find((c) => c in row && (error.message ?? '').includes(c))
+    if (!missing) throw error
+    delete row[missing]
+  }
 }
 
 export function supabaseGarminStore(db: SupabaseClient): GarminStore {
@@ -54,6 +67,7 @@ export function supabaseGarminStore(db: SupabaseClient): GarminStore {
             sleepBackfillVersion: typeof row.sleep_backfill_version === 'number' ? row.sleep_backfill_version : row.sleep_backfill_done ? 1 : 0,
             activityParserVersion: typeof row.activity_parser_version === 'number' ? row.activity_parser_version : 1,
             weightSyncVersion: typeof row.weight_sync_version === 'number' ? row.weight_sync_version : 0,
+            dailySyncedTo: typeof row.daily_synced_to === 'string' ? row.daily_synced_to : null,
             tokenEnc: typeof row.token_enc === 'string' ? row.token_enc : null,
             tokenExpiresAt: typeof row.token_expires_at === 'string' ? row.token_expires_at : null,
             tokenMintPausedUntil: typeof row.token_mint_paused_until === 'string' ? row.token_mint_paused_until : null,
@@ -69,16 +83,12 @@ export function supabaseGarminStore(db: SupabaseClient): GarminStore {
         last_sync_at: null,
         backfill_done: false,
         sleep_backfill_done: false,
+        daily_synced_to: null,
         [VERSION_COL]: 0,
         ...(acc.keepToken ? {} : { token_enc: null, token_expires_at: null }),
         updated_at: new Date().toISOString(),
       }
-      let { error } = await db.from('garmin_accounts').upsert(row, { onConflict: 'user_id' })
-      if (missingVersionColumn(error)) {
-        delete row[VERSION_COL]
-        ;({ error } = await db.from('garmin_accounts').upsert(row, { onConflict: 'user_id' }))
-      }
-      if (error) throw error
+      await writeAccount(row, (r) => db.from('garmin_accounts').upsert(r, { onConflict: 'user_id' }))
     },
     async updateAccount(userId, patch) {
       const row: Record<string, unknown> = { updated_at: new Date().toISOString() }
@@ -89,12 +99,8 @@ export function supabaseGarminStore(db: SupabaseClient): GarminStore {
       if (patch.sleepBackfillVersion !== undefined) row[VERSION_COL] = patch.sleepBackfillVersion
       if (patch.activityParserVersion !== undefined) row.activity_parser_version = patch.activityParserVersion
       if (patch.weightSyncVersion !== undefined) row.weight_sync_version = patch.weightSyncVersion
-      let { error } = await db.from('garmin_accounts').update(row).eq('user_id', userId)
-      if (missingVersionColumn(error) && VERSION_COL in row) {
-        delete row[VERSION_COL]
-        ;({ error } = await db.from('garmin_accounts').update(row).eq('user_id', userId))
-      }
-      if (error) throw error
+      if (patch.dailySyncedTo !== undefined) row.daily_synced_to = patch.dailySyncedTo
+      await writeAccount(row, (r) => db.from('garmin_accounts').update(r).eq('user_id', userId))
     },
     async pauseMint(userId, untilIso) {
       const { error } = await db.from('garmin_accounts').update({ token_mint_paused_until: untilIso }).eq('user_id', userId)
@@ -178,10 +184,10 @@ export function supabaseGarminStore(db: SupabaseClient): GarminStore {
       if (error) throw error
       return (data as { date: string }[] | null)?.[0]?.date ?? null
     },
-    async latestHrDate(userId) {
-      const { data, error } = await db.from('garmin_hr').select('date').eq('user_id', userId).order('date', { ascending: false }).limit(1)
+    async hrSaved(userId, since) {
+      const { data, error } = await db.from('garmin_hr').select('date, updated_at').eq('user_id', userId).gte('date', since)
       if (error) throw error
-      return (data as { date: string }[] | null)?.[0]?.date ?? null
+      return (data ?? []) as { date: string; updated_at: string }[]
     },
     async cronOk(secret) {
       const { data, error } = await db.rpc('garmin_cron_ok', { p: secret })
@@ -245,14 +251,23 @@ export function supabaseGarminStore(db: SupabaseClient): GarminStore {
     },
     async upsertDaily(userId, rows) {
       const now = new Date().toISOString()
-      for (let i = 0; i < rows.length; i += 500) {
-        const { error } = await db
-          .from('garmin_daily')
-          .upsert(
-            rows.slice(i, i + 500).map((r) => ({ ...r, user_id: userId, updated_at: now })),
-            { onConflict: 'user_id,date' },
-          )
-        if (error) throw error
+      // Un lote por juego de columnas: PostgREST manda la unión de columnas del lote y pondría a null las que
+      // una fila no trae porque esa parte de Garmin falló.
+      const groups = new Map<string, typeof rows>()
+      for (const r of rows) {
+        const k = Object.keys(r).sort().join()
+        groups.set(k, [...(groups.get(k) ?? []), r])
+      }
+      for (const group of groups.values()) {
+        for (let i = 0; i < group.length; i += 500) {
+          const { error } = await db
+            .from('garmin_daily')
+            .upsert(
+              group.slice(i, i + 500).map((r) => ({ ...r, user_id: userId, updated_at: now })),
+              { onConflict: 'user_id,date' },
+            )
+          if (error) throw error
+        }
       }
     },
     async latestWeightDate(userId) {
@@ -266,10 +281,21 @@ export function supabaseGarminStore(db: SupabaseClient): GarminStore {
       return (data as { date: string }[] | null)?.[0]?.date ?? null
     },
     async upsertWeights(userId, rows) {
+      // Un peso apuntado a mano manda: cada sync vuelve a pedir los últimos días y lo pisaría.
+      const { data, error: manualErr } = await db
+        .from('body_weights')
+        .select('date')
+        .eq('user_id', userId)
+        .eq('source', 'manual')
+        .in('date', rows.map((r) => r.date))
+      if (manualErr) throw manualErr
+      const manual = new Set(((data ?? []) as { date: string }[]).map((r) => r.date))
+      const fresh = rows.filter((r) => !manual.has(r.date))
+      if (!fresh.length) return
       const { error } = await db
         .from('body_weights')
         .upsert(
-          rows.map((r) => ({ ...r, user_id: userId, source: 'garmin' })),
+          fresh.map((r) => ({ ...r, user_id: userId, source: 'garmin' })),
           { onConflict: 'user_id,date' },
         )
       if (error) throw error

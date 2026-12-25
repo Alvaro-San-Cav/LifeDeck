@@ -19,7 +19,7 @@ export interface SteamStore {
   userFromJwt(jwt: string): Promise<string | null>
   getAccount(userId: string): Promise<SteamAccount | null>
   saveAccount(userId: string, p: SteamPlayer): Promise<void>
-  updateAccount(userId: string, patch: { lastSyncAt: string; nowPlaying: SteamAccount['nowPlaying']; persona?: string | null; avatar?: string | null }): Promise<void>
+  updateAccount(userId: string, patch: { nowPlaying: SteamAccount['nowPlaying']; persona?: string | null; avatar?: string | null }): Promise<void>
   /** Borra cuenta, juegos y minutos guardados. */
   deleteAll(userId: string): Promise<void>
   /** appid → playtime_forever guardado (sin los añadidos a mano). */
@@ -28,8 +28,11 @@ export interface SteamStore {
   addManual(userId: string, game: { appid: number; name: string; playtime_forever: number }): Promise<void>
   /** Borra un juego añadido a mano (los reales no). */
   deleteManual(userId: string, appid: number): Promise<void>
-  upsertGames(userId: string, games: SteamGame[]): Promise<void>
-  insertPlaytime(userId: string, rows: PlaytimeRow[]): Promise<void>
+  /**
+   * Guarda a la vez los minutos, los totales y la hora de la sync (todo o nada). false, sin escribir nada, si
+   * lastSyncAt ya no es `prevSyncAt`: otra sync se ha adelantado y esos minutos ya están guardados.
+   */
+  applySync(userId: string, sync: { prevSyncAt: string | null; at: string; games: SteamGame[]; rows: PlaytimeRow[] }): Promise<boolean>
   accountUsers(): Promise<string[]>
   cronOk(secret: string): Promise<boolean>
 }
@@ -99,11 +102,10 @@ export async function syncUser(userId: string, store: SteamStore, key: string, f
   const prev = await store.getTotals(userId)
   // Primera sync (sin totales guardados): solo línea base, no se sabe cuándo se jugó lo anterior.
   const rows = prev.size ? playtimeDiff(prev, games, acc.lastSyncAt, now) : []
-  if (rows.length) await store.insertPlaytime(userId, rows)
-  await store.upsertGames(userId, games)
+  const applied = await store.applySync(userId, { prevSyncAt: acc.lastSyncAt, at: new Date(now).toISOString(), games, rows })
+  if (!applied) return { minutes: 0 }
   const p = await playerSummary(fetchFn, key, acc.steamid).catch(() => null)
   await store.updateAccount(userId, {
-    lastSyncAt: new Date(now).toISOString(),
     nowPlaying: p?.nowPlaying ?? null,
     ...(p ? { persona: p.persona, avatar: p.avatar } : {}),
   })

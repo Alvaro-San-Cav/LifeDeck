@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { encryptToken, oauthBinding, signState, type Fetch } from './gcal.ts'
+import { decryptToken, encryptToken, oauthBinding, signState, type Fetch } from './gcal.ts'
 import { BIND_COOKIE, handleSpotifyCallback, handleSpotifyRequest, syncUser, type SpotifyAccount, type SpotifyStore } from './handleSpotify.ts'
 import { authUrl, mapRecentlyPlayed, mapTop, type PlayRow, type SpotifyConfig } from './spotify.ts'
 
@@ -81,6 +81,13 @@ describe('spotify: sync y rutas', () => {
     expect(s.acc!.refreshTokenEnc).not.toBe(account().refreshTokenEnc)
     await syncUser('u1', s.store, cfg, fetchOk(calls))
     expect(calls.filter((c) => c.includes('recently-played')).pop()).toContain('after=' + Date.parse('2026-11-16T10:05:00Z'))
+  })
+
+  it('si falla después de rotar el refresh token, el nuevo ya está guardado', async () => {
+    const s = memStore(account())
+    const f: Fetch = async (u) => (String(u).includes('/api/token') ? jsonRes({ access_token: 'at', refresh_token: 'rt2' }) : jsonRes({}, 429))
+    await expect(syncUser('u1', s.store, cfg, f)).rejects.toThrow('rate_limited')
+    expect(decryptToken(s.acc!.refreshTokenEnc, cfg.secret)).toBe('rt2')
   })
 
   it('cron: secreto inválido → 401; válido sincroniza', async () => {

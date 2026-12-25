@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { binges, dailyMinutes, oncePerDay, dayLink, hourly, importSummary, inRange, lateMsFor, localDayBounds, notCovered, summary, timedSpan, topTitles, viewMs } from './analysis'
+import { binges, dailyMinutes, oncePerDay, dayLink, hourly, importSummary, inRange, lateMsFor, localDayBounds, notCovered, replacedOnLastDay, summary, timedSpan, topTitles, viewMs } from './analysis'
 import { navSessions, parseExtras, playbackOf, wanted } from './extras'
 import { isoFromDay, parseCsv, parseNetflixCsv, parseTitle, showOf } from './history'
 import { deviceName, discovered, dropped, longestStreak, peekStats, rewatched, searchStats, sittings, weekHours, yearly } from './insights'
@@ -303,6 +303,10 @@ describe('netflix: CSV simple sobre la exportación completa', () => {
     const replaced = ['2026-11-09', '2026-11-10', '2026-11-14', '2026-11-15'].filter((d) => day(d) >= span!.from && day(d) < span!.to)
     expect(replaced).toEqual(['2026-11-10', '2026-11-14'])
     expect(timedSpan([untimed('2026-11-12', 'solo CSV simple')])).toBeNull()
+  })
+  it('el último día solo sustituye los títulos que trae la exportación', () => {
+    const saved = [untimed('2026-11-14', 'B'), untimed('2026-11-14', 'visto después')]
+    expect(replacedOnLastDay(saved, [v(first, 'A', 3000), v(last, 'B', 3000)], '2026-11-14').map((x) => x.title)).toEqual(['B'])
   })
 })
 

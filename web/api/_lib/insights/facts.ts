@@ -88,8 +88,8 @@ export const FACT_VARS: readonly VarDef[] = [
   // Una toma = una dosis del día de cualquier suplemento (creatina, omega-3…).
   def('supplements', 'Suplementos', 'tomas', 'consumo', 'none', 'intake', 'strict', (b) => intake(b, 'supplement')),
 
-  def('pc_active_h', 'Ordenador en uso', 'h', 'ordenador', 'none', 'pc', 'strict', (b) => at(b, 'pc_hours', 'active')),
-  def('pc_media_h', 'Ordenador viendo u oyendo', 'h', 'ordenador', 'none', 'pc', 'strict', (b) => at(b, 'pc_hours', 'media')),
+  def('pc_active_h', 'Ordenador en uso', 'h', 'ordenador', 'none', 'pc_use', 'strict', (b) => at(b, 'pc_hours', 'active')),
+  def('pc_media_h', 'Ordenador viendo u oyendo', 'h', 'ordenador', 'none', 'pc_use', 'strict', (b) => at(b, 'pc_hours', 'media')),
 
   def('air_co2', 'CO2 de la habitación', 'ppm', 'aire', 'down', 'air', 'value', (b) => at(b, 'air', 'avg_co2')),
   // Un día sin lecturas de CO2 no es «0 horas sobre 1000 ppm»: no se midió (avg_co2 es null justo esos días).

@@ -321,3 +321,18 @@ describe('metro: posición vieja y saltos sin GPS (datos reales del 18/11)', () 
     expect(posAt([], T0)).toBeNull()
   })
 })
+
+describe('un punto suelto del GPS no parte la parada', () => {
+  const T0 = new Date(2026, 10, 10, 9).getTime()
+  const at = (min: number, m = 0, acc = 15): Pt => ({ ...p(0, 40.4 + m / 111_320, -3.7), t: T0 + min * 60_000, acc })
+  const home = Array.from({ length: 49 }, (_, i) => at(i * 10, (i % 3) * 5))
+  const run = (extra: Pt[]) => segments([...home, ...extra].sort((a, b) => a.t - b.t)).map((s) => `${s.kind} ${(s.from - T0) / 60_000}-${(s.to - T0) / 60_000}`)
+  it('8 horas en casa con un pico siguen siendo una parada', () => {
+    expect(run([])).toEqual(['stay 0-480'])
+    expect(run([at(243, 200, 165)])).toEqual(['stay 0-480'])
+    expect(run([at(243, 400, 65)])).toEqual(['stay 0-480'])
+  })
+  it('una salida de verdad (varios puntos) sí la parte', () => {
+    expect(run([at(242, 200), at(244, 400), at(246, 400), at(248, 200)]).filter((s) => s.startsWith('stay'))).toHaveLength(2)
+  })
+})

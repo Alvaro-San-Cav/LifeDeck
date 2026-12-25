@@ -33,11 +33,20 @@ export function audioExt(contentType: string | null): string | null {
 }
 
 /** Lo que Whisper «oye» en el silencio (sale de los subtítulos con que se entrenó): no es lo que dijo el usuario. */
-const PHANTOM = /amara\.org|subt[ií]tulos (realizados|por)|gracias por ver el v[ií]deo|suscr[ií]bete/i
+const AMARA = /[¡(]?\s*subt[ií]tulos (?:(?:realizados|creados|hechos) )?por (?:la comunidad de )?amara\.org[.!)]*/gi
+/** Una frase entera que es relleno: solo si empieza así (o cita amara.org), no si lo menciona de paso. */
+const PHANTOM = /amara\.org|^[¡(\s]*(?:subt[ií]tulos (?:realizados|creados|por)\b|gracias por ver (?:el|este) v[ií]deo|suscr[ií]bete\b)/i
 
+/** Quita solo las frases inventadas: el resto de la nota es tuyo y se conserva. */
 export function cleanTranscript(text: string): string {
-  const t = text.replace(/\s+/g, ' ').trim()
-  return PHANTOM.test(t) ? '' : t
+  return text
+    .replace(/\s+/g, ' ')
+    .replace(AMARA, ' ')
+    .split(/(?<=[.!?…])\s+/)
+    .filter((s) => !PHANTOM.test(s))
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim()
 }
 
 /** Pista para el servicio de voz: nombres que debe escribir bien (contactos, hábitos). */

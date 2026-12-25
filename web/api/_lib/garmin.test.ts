@@ -94,6 +94,32 @@ function garminFetch(pages: unknown[][], calls: string[] = []): Fetch {
   }
 }
 
+describe('sync: hasta qué día están los datos diarios', () => {
+  const sync = async (summariesOk: boolean) => {
+    const calls: string[] = []
+    const m = memStore(account({ backfillDone: true, sleepBackfillDone: true, dailySyncedTo: '2026-11-10' }))
+    m.store.latestDailyDate = async () => '2026-11-15' // el cron en vivo ya guardó hoy
+    m.store.upsertDaily = async () => {}
+    const base = garminFetch([], calls)
+    const f: Fetch = async (url, init) => {
+      if (!/usersummary-service|hrv-service/.test(url)) return base(url, init)
+      calls.push(url)
+      return !summariesOk && url.includes('usersummary-service') ? jsonRes({}, 500) : jsonRes([])
+    }
+    const res = await handleGarminRequest(post('sync'), m.store, cfg, f, () => NOW)
+    expect(res.status).toBe(200)
+    return { to: m.get()?.dailySyncedTo, calls }
+  }
+  it('pide desde el último día completo, no desde el último guardado, y avanza si Garmin contesta', async () => {
+    const { to, calls } = await sync(true)
+    expect(to).toBe('2026-11-15')
+    expect(calls.some((u) => /usersummary-service|hrv-service/.test(u) && u.includes('2026-11-03'))).toBe(true)
+  })
+  it('si una parte falla, no avanza: se vuelve a pedir en la siguiente', async () => {
+    expect((await sync(false)).to).toBe('2026-11-10')
+  })
+})
+
 describe('mapGarminActivity', () => {
   it('guarda métricas avanzadas, zonas de FC y récords', () => {
     const r = mapGarminActivity(

@@ -775,7 +775,7 @@ function deckGoals(list, max) {
   if (!all.length) return null
   const n = max || 3
   return {
-    right: all.length > n ? '+' + (all.length - n) + ' más' : '',
+    right: deckMoreGoals(all.length, n),
     rows: all.slice(0, n).map((g) => {
       const p = deckClamp(g.progress)
       return { title: ellipsize(g.title || '', 60), pct: Math.round(p * 100) + ' %', frac: p }
@@ -873,6 +873,37 @@ function deckModel(d, opts) {
     finance: deckFinance(d.finance),
     updated: 'act. ' + deckClock(d.updatedAt),
   }
+}
+
+/**
+ * El mismo panel con datos guardados de otro día: fuera lo que solo vale para su día (parte, sueño, suplementos,
+ * tiempo) y los hábitos sin marcar ni racha. Metas, entreno y finanzas siguen valiendo.
+ */
+function deckOldDay(m, todayISO, label) {
+  const h = m.habits
+  return {
+    ...m,
+    date: deckDate(todayISO),
+    brief: null,
+    sleep: null,
+    supplements: null,
+    weather: null,
+    agenda: null,
+    habits: h && {
+      ...h,
+      right: '',
+      big: '--/' + h.big.split('/')[1],
+      tail: 'sin datos de hoy',
+      frac: 0,
+      rows: h.rows.map((r) => ({ ...r, done: false, amount: '', week: [], streak: '' })),
+    },
+    updated: label.toLowerCase() + ' · ' + m.updated,
+  }
+}
+
+/** Texto de la derecha en metas según las filas que de verdad se ven ('+2 más'). */
+function deckMoreGoals(total, shown) {
+  return total > shown ? '+' + (total - shown) + ' más' : ''
 }
 
 // FIN LÓGICA PURA
@@ -1746,9 +1777,11 @@ function fitDeck(m, maxH) {
   return m
 }
 
-/** Agenda del servidor (la de la skin); si no llega, la del calendario del iPhone. */
+/** Agenda del servidor (la de la skin); si no llega o es de otro día, la del calendario del iPhone. */
 function deckAgendaOf(data, state, max) {
-  if (data.agenda) return deckAgenda(data.agenda, max)
+  if (data.agenda && !state.stale) return deckAgenda(data.agenda, max)
+  // Sin permiso de calendario no se sabe: mejor sin tarjeta que «Libre el resto del día».
+  if (state.calendarDenied) return null
   const now = Date.now()
   const events = (state.events || []).filter((e) => sameDay(e.start, new Date()) && (e.allDay || e.end.getTime() > now))
   return deckAgenda({ events: events.map((e) => ({ allDay: e.allDay, title: e.title, start: e.start.toISOString() })) }, max)
@@ -1765,11 +1798,14 @@ function buildLarge(w, state, size) {
   w.setPadding(DECK.padTop, DECK.pad, DECK.padBottom, DECK.pad)
   const inner = size.width - DECK.pad * 2
   const colW = Math.floor((inner - DECK.colGap) / 2)
-  const m = deckModel(data, { maxAgenda: 3, maxGoals: 2 })
+  const model = deckModel(data, { maxAgenda: 3, maxGoals: 2 })
+  const m = state.stale ? deckOldDay(model, localISO(), staleLabel(data)) : model
   m.agenda = deckAgendaOf(data, state, 3)
   if (m.habits) m.habits.rows = m.habits.rows.slice(0, 4)
   if (m.brief) m.brief.lines = m.brief.lines.slice(0, 3)
   fitDeck(m, size.height)
+  // Si se han recortado filas de metas, el «+N más» cuenta las que ya no se ven.
+  if (m.goals) m.goals.right = deckMoreGoals((data.goals || []).length, m.goals.rows.length)
 
   const col = vcol(w)
   // Cabecera: LIFEDECK  Hola, …                    VIE 4 DIC
@@ -1967,7 +2003,7 @@ function buildLarge(w, state, size) {
   foot.addSpacer()
   let upd = m.updated
   if (state.offline) upd = (state.errorKind && state.errorKind !== 'offline' ? 'caché · ' : 'sin conexión · ') + upd
-  addText(foot, upd, UI(6.5), dkColor(DK.subtle))
+  addText(foot, upd, UI(state.stale ? 8 : 6.5), dkColor(state.stale ? DK.warn : DK.subtle))
 }
 
 // ---------- Pantalla de bloqueo (el sistema las pinta en monocromo) ----------

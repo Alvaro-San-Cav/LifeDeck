@@ -233,7 +233,9 @@ describe('scriptable · cargador pasa los argumentos', () => {
 
 // Panel grande: mismos textos que la skin de Rainmeter (rainmeter/LifeDeck/@Resources/LifeDeck.lua).
 type Deck = Record<string, any>
-const deck = new Function(`${scriptSource.slice(pureStart, pureEnd)}; return { deckModel, deckNum, deckDur }`)() as {
+const deck = new Function(`${scriptSource.slice(pureStart, pureEnd)}; return { deckModel, deckOldDay, deckMoreGoals, deckNum, deckDur }`)() as {
+  deckOldDay: (m: Deck, todayISO: string, label: string) => Deck
+  deckMoreGoals: (total: number, shown: number) => string
   deckModel: (d: object, o?: object) => Deck
   deckNum: (n: number | null, dec?: number) => string
   deckDur: (m: number | null) => string
@@ -286,6 +288,25 @@ describe('scriptable · panel deck (como la skin)', () => {
     })
     expect(m.habits).toBeNull()
     expect(m.updated).toBe('act. 14:49')
+  })
+
+  it('con datos guardados de otro día no enseña lo de ese día como si fuera de hoy', () => {
+    const habit = { name: 'Leer', kind: 'quantity', target: 10, value: 10, done: true, streak: 5, week: ['done', 'today'] }
+    const m = deck.deckModel({ ...data, regularTotal: 3, regularDone: 2, habits: [habit] })
+    const old = deck.deckOldDay(m, '2026-12-05', 'DATOS DE AYER')
+    expect(old.date).toBe('SÁB 5 DIC')
+    expect(old.updated).toBe('datos de ayer · act. 14:49')
+    expect(old.habits).toMatchObject({ big: '--/3', tail: 'sin datos de hoy', right: '', frac: 0 })
+    expect(old.habits.rows).toEqual([{ done: false, name: 'Leer', amount: '', week: [], streak: '' }])
+    for (const k of ['brief', 'sleep', 'supplements', 'weather', 'agenda']) expect(old[k], k).toBeNull()
+    for (const k of ['training', 'goals', 'finance']) expect(old[k], k).toEqual(m[k])
+    expect(deck.deckOldDay(deck.deckModel(data), '2026-12-05', 'DATOS DE AYER').habits).toBeNull()
+    expect(m.habits.big).toBe('2/3') // no toca el original
+  })
+
+  it('«+N más» de metas cuenta las que no se ven', () => {
+    expect(deck.deckMoreGoals(4, 1)).toBe('+3 más')
+    expect(deck.deckMoreGoals(2, 2)).toBe('')
   })
 
   it('una sección sin datos no sale', () => {

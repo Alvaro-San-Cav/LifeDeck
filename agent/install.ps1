@@ -44,7 +44,15 @@ $plain = $null
 
 New-Item -ItemType Directory -Force $Dir | Out-Null
 # ConvertFrom-SecureString sin clave usa DPAPI: solo este usuario en este equipo puede descifrarlo.
-@{ endpoint = $Endpoint; token = (ConvertFrom-SecureString $secure) } | ConvertTo-Json | Set-Content -Path $ConfigPath -Encoding utf8
+$config = @{ endpoint = $Endpoint; token = (ConvertFrom-SecureString $secure) }
+# Al reinstalar se conserva la clave de Garmin que guardo garmin-key.ps1 en el mismo fichero.
+if (Test-Path $ConfigPath) {
+  try {
+    $old = Get-Content $ConfigPath -Raw | ConvertFrom-Json
+    if ($old.garminKey) { $config.garminKey = $old.garminKey }
+  } catch { 'No se pudo leer la configuracion anterior: si usabas el relevo de Garmin, ejecuta agent\garmin-key.ps1 otra vez.' }
+}
+$config | ConvertTo-Json | Set-Content -Path $ConfigPath -Encoding utf8
 
 $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$Script`""
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME

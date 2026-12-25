@@ -109,6 +109,15 @@ export function timedSpan(views: readonly NetflixView[]): { from: string; to: st
   return { from: new Date(dayStart(localDay(lo))).toISOString(), to: new Date(dayStart(localDay(hi), 1)).toISOString() }
 }
 
+/**
+ * Filas sin hora del último día de la exportación que esta no trae: el CSV simple puede llevar algo que viste después
+ * de pedirla. Se conservan, igual que hace notCovered cuando se importan en el otro orden.
+ */
+export function replacedOnLastDay<T extends { title: string }>(untimed: readonly T[], views: readonly NetflixView[], lastDay: string): T[] {
+  const timed = new Set(views.filter((v) => v.timed && localDay(startT(v)) === lastDay).map((v) => titleKey(v.title)))
+  return untimed.filter((r) => timed.has(titleKey(r.title)))
+}
+
 export function byProfile(views: readonly NetflixView[], profile: string | null): NetflixView[] {
   return profile ? views.filter((v) => v.profile === profile) : [...views]
 }

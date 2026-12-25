@@ -12,6 +12,8 @@ import {
   type ReminderHabit,
 } from '../../../../supabase/functions/send-reminders/logic.ts'
 
+import { catchUpWindowMin } from '../../../../supabase/functions/_shared/quiet.ts'
+
 const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6]
 
 function habit(over: Partial<ReminderHabit> = {}): ReminderHabit {
@@ -75,6 +77,26 @@ describe('findCandidates', () => {
   it('excluye si no está programado ese día', () => {
     const res = findCandidates([habit({ days_of_week: [0, 1, 2, 3, 4, 5] })], tz, new Date('2026-11-15T07:05:00Z'))
     expect(res).toEqual([])
+  })
+
+  it('un aviso a la hora de levantarse sale al acabar el silencio, y el de anoche como «ayer»', () => {
+    const win = (_u: string, min: number) => catchUpWindowMin(min, '23:30', '07:30', WINDOW_MINUTES)
+    const at = (id: string, reminder_time: string) => habit({ id, reminder_time })
+    const habits = [at('despertar', '07:30'), at('noche', '23:15'), at('tarde', '22:45')]
+    // 08:00 en Madrid: primera ejecución fuera del silencio.
+    const res = findCandidates(habits, tz, new Date('2026-11-15T07:00:00Z'), win)
+    expect(res.map((c) => [c.habit.id, c.date])).toEqual([['despertar', '2026-11-15'], ['noche', '2026-11-14']])
+    // 09:00: ya no.
+    expect(findCandidates(habits, tz, new Date('2026-11-15T08:00:00Z'), win)).toEqual([])
+  })
+
+  it('no avisa de una hora anterior al alta del hábito', () => {
+    const win = (_u: string, min: number) => catchUpWindowMin(min, '23:30', '07:30', WINDOW_MINUTES)
+    // Creado a las 23:50 del 14 (hora de Madrid); a las 08:00 se rescata lo de anoche.
+    const created_at = '2026-11-14T22:50:00Z'
+    const habits = [habit({ id: 'antes', reminder_time: '23:15', created_at }), habit({ id: 'despues', reminder_time: '07:30', created_at }), habit({ id: 'viejo', reminder_time: '23:15', created_at: '2026-11-01T10:00:00Z' })]
+    const res = findCandidates(habits, tz, new Date('2026-11-15T07:00:00Z'), win)
+    expect(res.map((c) => c.habit.id)).toEqual(['despues', 'viejo'])
   })
 
   it('excluye fuera de ventana', () => {

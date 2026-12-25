@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { inSleepQuiet } from '../../../../supabase/functions/_shared/quiet.ts'
+import { catchUpWindowMin, inSleepQuiet } from '../../../../supabase/functions/_shared/quiet.ts'
 
 const at = (hhmm: string) => {
   const [h, m] = hhmm.split(':').map(Number)
@@ -26,5 +26,18 @@ describe('silencio mientras duermes', () => {
   it('acepta HH:MM:SS (como lo guarda Postgres) y otro margen', () => {
     expect(inSleepQuiet(at('22:45'), '23:30:00', '07:30:00', 60)).toBe(true)
     expect(inSleepQuiet(at('08:15'), '23:30:00', '07:30:00', 60)).toBe(true)
+  })
+})
+
+describe('rescate al acabar el silencio', () => {
+  const w = (t: string) => catchUpWindowMin(at(t), '23:30', '07:30', 30)
+  it('las primeras ejecuciones miran hasta el inicio del silencio; luego, la ventana normal', () => {
+    expect(w('08:00')).toBe(9 * 60 + 1)
+    expect(w('08:15')).toBe(9 * 60 + 16)
+    expect(w('08:30')).toBe(30)
+    expect(w('21:00')).toBe(30)
+  })
+  it('sin silencio (misma hora de inicio y fin) no se alarga', () => {
+    expect(catchUpWindowMin(at('08:00'), '08:30', '07:30', 30)).toBe(30)
   })
 })

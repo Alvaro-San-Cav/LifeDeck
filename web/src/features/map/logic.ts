@@ -285,6 +285,8 @@ export const STAY_EDGE_M = 50
 export const STAY_MIN_MS = 8 * 60_000
 /** Silencio tras el último punto de una parada a partir del cual se da por hecho que seguías allí. */
 export const STAY_SILENT_MS = 5 * 60_000
+/** Un solo punto fuera del radio, con el siguiente otra vez dentro antes de esto, es un error del GPS y no una salida. */
+export const STAY_BLIP_MS = 20 * 60_000
 /** Paso andando (m/s) para estimar cuándo saliste de una parada tras un silencio. */
 const WALK_MS = 1.4
 /** Distancia máxima del primer punto tras el silencio para alargar la parada hasta él. */
@@ -341,9 +343,21 @@ export function segments(points: readonly Pt[]): Segment[] {
   while (i < points.length) {
     let j = i
     let c = { lat: points[i].lat, lon: points[i].lon }
-    while (j + 1 < points.length && dist(c, points[j + 1]) <= STAY_RADIUS_M) {
-      j++
-      c = centroid(points.slice(i, j + 1))
+    const inside = [points[i]]
+    while (j + 1 < points.length) {
+      if (dist(c, points[j + 1]) <= STAY_RADIUS_M) j++
+      // Andando iOS manda muchos puntos: uno suelto entre dos dentro no parte la parada (ni inventa un paseo).
+      // Solo cuando ya es una parada: de paso por un sitio, ese punto es el camino.
+      else if (
+        points[j].t - points[i].t >= STAY_MIN_MS &&
+        j + 2 < points.length &&
+        points[j + 2].t - points[j].t <= STAY_BLIP_MS &&
+        dist(c, points[j + 2]) <= STAY_RADIUS_M
+      )
+        j += 2
+      else break
+      inside.push(points[j])
+      c = centroid(inside)
     }
     // La ventana crece comparando cada punto con el centro de ese momento: si luego pasas horas en el
     // sitio, el centro se va hacia él y la parada "empieza" en mitad del camino de llegada (y se pintaba

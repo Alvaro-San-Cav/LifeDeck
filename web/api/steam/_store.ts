@@ -43,7 +43,6 @@ export function supabaseSteamStore(db: SupabaseClient): SteamStore {
     },
     async updateAccount(userId, patch) {
       const row: Record<string, unknown> = {
-        last_sync_at: patch.lastSyncAt,
         now_playing_appid: patch.nowPlaying?.appid ?? null,
         now_playing: patch.nowPlaying?.name ?? null,
       }
@@ -61,13 +60,11 @@ export function supabaseSteamStore(db: SupabaseClient): SteamStore {
       if (error) throw error
       return new Map(((data ?? []) as { appid: number; playtime_forever: number }[]).map((r) => [r.appid, r.playtime_forever]))
     },
-    async upsertGames(userId, games) {
-      const now = new Date().toISOString()
-      for (let i = 0; i < games.length; i += 1000) {
-        // manual: false — si era un prestado añadido a mano, pasan a mandar los datos reales de Steam.
-        const rows = games.slice(i, i + 1000).map((g) => ({ user_id: userId, ...g, manual: false, updated_at: now }))
-        ok(await db.from('steam_games').upsert(rows, { onConflict: 'user_id,appid' }))
-      }
+    async applySync(userId, { prevSyncAt, at, games, rows }) {
+      // Una sola transacción en la BD (0070): ver steam_apply_sync.
+      const { data, error } = await db.rpc('steam_apply_sync', { p_user: userId, p_prev: prevSyncAt, p_at: at, p_games: games, p_rows: rows })
+      if (error) throw error
+      return data === true
     },
     async addManual(userId, g) {
       ok(
@@ -81,9 +78,6 @@ export function supabaseSteamStore(db: SupabaseClient): SteamStore {
     },
     async deleteManual(userId, appid) {
       ok(await db.from('steam_games').delete().eq('user_id', userId).eq('appid', appid).eq('manual', true))
-    },
-    async insertPlaytime(userId, rows) {
-      ok(await db.from('steam_playtime').insert(rows.map((r) => ({ user_id: userId, ...r }))))
     },
     async accountUsers() {
       const { data, error } = await db.from('steam_accounts').select('user_id').not('verified_at', 'is', null)

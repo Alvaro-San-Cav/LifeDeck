@@ -3,7 +3,7 @@ import { useMemo } from 'react'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { addDays } from '../../lib/dates'
 import { useSleepLogs } from '../sleep/api'
-import { fetchPagesParallel } from '../../lib/paginate'
+import { fetchAllPages, fetchPagesParallel } from '../../lib/paginate'
 import { isSupabaseConfigured, supabase } from '../../lib/supabase'
 import type { ISODate } from '../../types/db'
 import { usePlaces } from './api'
@@ -137,14 +137,16 @@ export function useTripMusic(from: ISODate, to: ISODate) {
     enabled: isSupabaseConfigured,
     staleTime: 30 * 60_000,
     queryFn: async (): Promise<{ artist: string; plays: number; total: number } | null> => {
-      const { data, error } = await supabase
-        .from('spotify_plays' as never)
-        .select('artist')
-        .gte('played_at', startOf(from))
-        .lt('played_at', startOf(to, 1))
-        .limit(5000)
-      if (error) throw error
-      const rows = (data ?? []) as { artist: string | null }[]
+      const rows = await fetchAllPages<{ artist: string | null }>(
+        (a, b) =>
+          supabase
+            .from('spotify_plays' as never)
+            .select('artist')
+            .gte('played_at', startOf(from))
+            .lt('played_at', startOf(to, 1))
+            .order('played_at', { ascending: true })
+            .range(a, b) as unknown as PromiseLike<{ data: { artist: string | null }[] | null; error: unknown }>,
+      )
       const count = new Map<string, number>()
       for (const r of rows) if (r.artist) count.set(r.artist, (count.get(r.artist) ?? 0) + 1)
       const top = [...count].sort((a, b) => b[1] - a[1])[0]

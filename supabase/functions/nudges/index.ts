@@ -36,7 +36,7 @@ import {
   shouldReleaseClaim,
   nudgeKey,
   sendKind,
-  SLEEP_ROUTINE,
+  mutedBySleep,
   pendingHabitNames,
   toNudgeSettings,
   parseNagerHolidays,
@@ -531,6 +531,8 @@ Deno.serve(async (req) => {
       (setRes.data ?? []).map((s) => [s.user_id as string, toNudgeSettings(s as Partial<NudgeSettings>)]),
     )
     const settingsOf = (u: string) => settingsByUser.get(u) ?? toNudgeSettings(null)
+    /** Ajustes tal como los dejó el usuario (settingsByUser puede llevar la hora de dormir adelantada, 3a). */
+    const configured = new Map(settingsByUser)
 
     const settingRows = new Map((setRes.data ?? []).map((r) => [r.user_id as string, r as Record<string, unknown>]))
 
@@ -659,7 +661,7 @@ Deno.serve(async (req) => {
     let skipped = 0
 
     for (const n of due) {
-      if (quiet.has(n.user_id) && !SLEEP_ROUTINE.has(n.kind)) {
+      if (quiet.has(n.user_id) && mutedBySleep(n.kind, configured.get(n.user_id) ?? settingsOf(n.user_id))) {
         skipped++
         continue
       }

@@ -17,12 +17,16 @@ export function AutoGoals({ today }: { today: string }) {
   const stepsFrom = auto.filter((g) => g.auto === 'steps').map((g) => g.start_date).sort()[0]
   const stepDays = stepsFrom ? Math.min(400, Math.round((Date.parse(today) - Date.parse(stepsFrom)) / DAY) + 1) : 1
   const workouts = useWorkouts().data
-  const daily = useGarminDaily(today, stepDays).data
+  // Al cambiar el número de días se sirven antes los de la consulta anterior (solo hoy): con ellos la meta de pasos
+  // se quedaría en los de un día.
+  const dailyQ = useGarminDaily(today, stepDays)
+  const daily = dailyQ.isPlaceholderData ? undefined : dailyQ.data
   const books = useBooks().data
   const progress = useBookProgress().data
   const weights = useBodyWeights().data
   const setValue = useSetCurrentValue()
-  const done = useRef(new Set<string>())
+  /** Último valor escrito de cada meta (para no repetirlo mientras se recarga). */
+  const done = useRef(new Map<string, number>())
 
   const updates = useMemo(() => {
     if (!auto.length) return []
@@ -34,9 +38,8 @@ export function AutoGoals({ today }: { today: string }) {
 
   useEffect(() => {
     for (const u of updates) {
-      const k = `${u.goal.id}|${u.value}`
-      if (done.current.has(k)) continue
-      done.current.add(k)
+      if (done.current.get(u.goal.id) === u.value) continue
+      done.current.set(u.goal.id, u.value)
       setValue(u.goal, u.value, 'Automático')
     }
   }, [updates, setValue])

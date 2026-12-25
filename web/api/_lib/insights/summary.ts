@@ -725,6 +725,8 @@ export async function buildSummary(
     dates,
     'other',
   )
+  // Los días de solo «encendido» (historial de Windows, antes del agente) no dicen cuánto lo usaste.
+  coverage.pc_use = pcMeasured
   const coverOf = (from: string, to: string): DayCover => ({
     pc: coveredDays(pcMeasured, from, to),
     youtube: coveredDays(coverage.youtube, from, to),

@@ -50,7 +50,7 @@ import { scrubWorkout } from './raw.ts'
 import type { InsightsStore, Query, Row } from './store.ts'
 
 /** Días hacia atrás (desde `to`) que lee cada bloque. */
-export const WINDOWS = { sleep: 90, health: 90, workouts: 365, habits: 90, mood: 90, week: 35, intake: 60, pc: 31, books: 31 } as const
+export const WINDOWS = { sleep: 90, health: 90, workouts: 365, habits: 90, mood: 90, week: 35, intake: 60, pc: 31, books: 400 } as const
 
 export interface ExtrasInput {
   store: InsightsStore
@@ -353,6 +353,8 @@ export async function extrasFor({ store, userId, period, allowSensitive }: Extra
   })
 
   // ---------- lectura ----------
+  // 400 días como la app, aunque la media sea de 30: hace falta el registro anterior de cada libro para saber
+  // cuántas páginas suma el primero de la ventana.
   await safe('books', async () => {
     const [books, progress, goalsRows] = await Promise.all([
       read('books', 'id, title, author, cover_url, ol_key, pages, status, current_page, started_on, finished_on, rating, note, created_at, updated_at', null, 'created_at', 2000),

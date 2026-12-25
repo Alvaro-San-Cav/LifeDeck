@@ -59,7 +59,8 @@ export function DayEditor({
       className="flex flex-col gap-5"
       onSubmit={(e) => {
         e.preventDefault()
-        onSave({ value: skipped ? 0 : n, skipped, note: normalizeNote(note) })
+        // Sin tocar el número se devuelve el guardado, no el redondeado que se enseña.
+        onSave({ value: skipped ? 0 : text === editableQty(value) ? value : n, skipped, note: normalizeNote(note) })
       }}
     >
       <fieldset disabled={skipped} className={cx('flex flex-col items-center gap-5 transition-opacity', skipped && 'opacity-40')}>

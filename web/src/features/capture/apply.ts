@@ -152,6 +152,11 @@ export function actionLabel(
     }
     case 'contact_remove': {
       const c = contacts.find((x) => x.id === a.contact_id)
+      // En las listas se enseña lo que de verdad se va a quitar de la ficha, no lo que se dijo.
+      if (c && isList(a.field)) {
+        const out = removedFrom(c[a.field] ?? [], a.text ?? '')
+        return { what: `${a.contact_name} · quitar ${FIELD_LABEL[a.field]}: ${out.length ? out.join(', ') : a.text}`, detail: out.length ? null : 'no está en su ficha' }
+      }
       const was = a.text ?? (c && !isList(a.field) ? (c[a.field as TextField] ?? null) : null)
       return { what: `${a.contact_name} · quitar ${FIELD_LABEL[a.field]}${was ? `: ${was}` : ''}`, detail: null }
     }
@@ -318,16 +323,27 @@ function contactChange(c: ContactInput, a: Extract<CaptureAction, { type: 'conta
   return { [f]: a.text }
 }
 
-/** Quitar un elemento de una lista (sin tildes ni mayúsculas, o el que lo contiene) o vaciar un campo de un valor. */
+/** Texto como palabras sueltas: « el sushi de nori ». */
+const words = (s: string) => ` ${norm(s).replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `
+
+/**
+ * Elementos de la lista que se quitarían: el igual (sin tildes ni mayúsculas) o, si no hay, los que comparten las
+ * palabras enteras («sushi» ↔ «el sushi»). Nunca por trozos de palabra: «chocolate» contiene «té».
+ */
+function removedFrom(list: readonly string[], text: string): string[] {
+  const t = words(text)
+  if (!t.trim()) return []
+  const exact = list.filter((x) => words(x) === t)
+  return exact.length ? exact : list.filter((x) => words(x).trim() && (words(x).includes(t) || t.includes(words(x))))
+}
+
+/** Quitar un elemento de una lista (ver removedFrom) o vaciar un campo de un valor. */
 function contactRemoval(c: ContactInput, a: Extract<CaptureAction, { type: 'contact_remove' }>): ContactPatch {
   const f = a.field
   if (isList(f)) {
     const list = c[f] ?? []
-    const t = norm(a.text ?? '')
-    if (!t) return {}
-    const exact = list.filter((x) => norm(x) !== t)
-    const next = exact.length < list.length ? exact : list.filter((x) => !norm(x).includes(t) && !t.includes(norm(x)))
-    return next.length < list.length ? { [f]: next } : {}
+    const out = removedFrom(list, a.text ?? '')
+    return out.length ? { [f]: list.filter((x) => !out.includes(x)) } : {}
   }
   if (f === 'notes' || f === 'birthday' || f === 'date' || f === 'relation') return {}
   return c[f] ? { [f]: null } : {}

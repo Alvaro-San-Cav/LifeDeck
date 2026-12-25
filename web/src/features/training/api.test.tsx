@@ -15,7 +15,7 @@ import { EMPTY_PROFILE } from './vo2'
 /** Cadena de PostgREST: cada método devuelve la cadena y al esperarla (o con maybeSingle) da `result`. */
 function chain() {
   const c: Record<string, unknown> = {}
-  for (const m of ['select', 'order', 'limit']) c[m] = () => c
+  for (const m of ['select', 'order', 'limit', 'range']) c[m] = () => c
   c.maybeSingle = () => Promise.resolve(result)
   c.then = (ok: (v: unknown) => unknown, ko: (e: unknown) => unknown) => Promise.resolve(result).then(ok, ko)
   return c

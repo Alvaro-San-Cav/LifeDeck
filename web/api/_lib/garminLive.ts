@@ -6,7 +6,7 @@
 import { decryptToken, type Fetch } from './gcal.ts'
 import { GarminError, describeGarminError } from './garmin.ts'
 import { dropGarminToken, getGarminToken, type TokenCacheStore } from './garminTokenCache.ts'
-import { fetchDaily, type GarminDailyRow } from './garminDaily.ts'
+import { fetchDaily, type GarminDailyPatch } from './garminDaily.ts'
 import { fetchHr, type GarminHrRow } from './garminHr.ts'
 
 export interface LiveUser {
@@ -33,7 +33,7 @@ export interface GarminLiveStore extends Partial<TokenCacheStore> {
   insertStepSnapshot(userId: string, snap: StepSnapshot): Promise<void>
   /** Borra fotos anteriores a `beforeIso` (solo sirven las de las últimas horas). */
   pruneStepSnapshots(beforeIso: string): Promise<void>
-  upsertDaily?(userId: string, rows: GarminDailyRow[]): Promise<void>
+  upsertDaily?(userId: string, rows: GarminDailyPatch[]): Promise<void>
   upsertHr?(userId: string, rows: GarminHrRow[]): Promise<void>
 }
 
@@ -53,7 +53,7 @@ export function localDate(tz: string, now: number): string {
 }
 
 /** Foto de pasos a partir de las filas de hoy, o null si Garmin aún no tiene pasos del día. */
-export function stepSnapshot(daily: GarminDailyRow | undefined, hr: GarminHrRow | undefined): StepSnapshot | null {
+export function stepSnapshot(daily: GarminDailyPatch | undefined, hr: GarminHrRow | undefined): StepSnapshot | null {
   if (!daily || daily.steps === null || daily.steps === undefined) return null
   const last = hr?.t.length ? hr.t[hr.t.length - 1] : null
   return { steps: daily.steps, data_until: last ? new Date(last * 1000).toISOString() : null }
