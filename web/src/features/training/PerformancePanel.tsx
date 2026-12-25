@@ -7,7 +7,7 @@ import { EMPTY_PROFILE, LEVEL_LABEL, ageOn, level, maxHr, type AthleteProfile } 
 import { cx } from '../../components/ui'
 import { addDays } from '../../lib/dates'
 import type { ISODate, Workout } from '../../types/db'
-import { formatNum, formatPace, formatSigned } from './logic'
+import { formatDuration, formatNum, formatPace, formatSigned } from './logic'
 import {
   DISTANCES,
   LONG_RUN_KM,
@@ -33,15 +33,12 @@ import {
   type Point,
   type Tone,
 } from './performance'
-import { mi } from '../../lib/motion'
+import { BarChart, LineChart, ShareBar, type TipRow } from '../../components/chart'
+import { CountUp } from '../../components/CountUp'
+import { pickEvenly } from '../../components/chart/logic'
 
-const ZONE_COLORS = [
-  'var(--color-subtle)',
-  'var(--color-success)',
-  'var(--color-warning)',
-  'color-mix(in srgb, var(--color-warning) 50%, var(--color-danger))',
-  'var(--color-danger)',
-]
+/** De suave a máximo, con los mismos pasos que el resto de niveles de la app. */
+const ZONE_COLORS = ['var(--color-subtle)', 'var(--level-1)', 'var(--level-2)', 'var(--level-3)', 'var(--level-4)']
 const TONE_CLS: Record<Tone, string> = { good: 'text-success', ok: 'text-warning', poor: 'text-danger' }
 const BAND: Record<LoadBand, { label: string; cls: string; copy: string }> = {
   low: { label: 'BAJA', cls: 'text-warning', copy: 'Entrenas menos que tu media del último mes: buen momento para subir poco a poco.' },
@@ -54,9 +51,10 @@ type DailyVo2 = { date: string; vo2max: number | null; fitness_age: number | nul
 /** Constante (no `[]` en la firma) para que el valor por defecto no invalide los useMemo en cada render. */
 const NO_DAILY: readonly DailyVo2[] = []
 
+/** Con el año solo si no es el actual: en los ejes no cabe y no aporta. */
 const shortDate = (d: ISODate) => {
   const [y, mo, day] = d.split('-').map(Number)
-  return new Date(y, mo - 1, day).toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: '2-digit' }).replace('.', '')
+  return new Date(y, mo - 1, day).toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: y === new Date().getFullYear() ? undefined : '2-digit' }).replace('.', '')
 }
 // Con punto de millar desde las 4 cifras (carga, desnivel, potencia) y «−» en los negativos (temperatura bajo cero).
 const fmt = formatNum
@@ -79,59 +77,66 @@ function Panel({ title, right, children }: { title: string; right?: ReactNode; c
   )
 }
 
-function Spark({ points, label }: { points: readonly Point[]; label: string }) {
+const at = (d: ISODate) => Date.parse(`${d}T12:00:00`)
+const day = (x: number) => new Date(x).toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: '2-digit' }).replaceAll('.', '')
+
+function Spark({ points, label, name, digits = 1 }: { points: readonly Point[]; label: string; name: string; digits?: number }) {
   if (points.length < 2) return null
-  const W = 300
-  const H = 48
-  const vs = points.map((p) => p.value)
-  const lo = Math.min(...vs)
-  const hi = Math.max(...vs)
-  const span = hi - lo || 1
-  const d = points
-    .map((p, i) => `${i ? 'L' : 'M'}${((i / (points.length - 1)) * W).toFixed(1)},${(H - 4 - ((p.value - lo) / span) * (H - 8)).toFixed(1)}`)
-    .join(' ')
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="chart-line-reveal block h-auto w-full" role="img" aria-label={label}>
-      <path d={d} fill="none" stroke="var(--color-accent)" strokeWidth={1.5} />
-    </svg>
+    <LineChart
+      series={[{ label: name, color: 'var(--color-accent)', area: true, pts: points.map((p) => ({ x: at(p.date), y: p.value })) }]}
+      height={92}
+      label={label}
+      fmt={(v) => fmt(v, digits)}
+      fmtX={day}
+      compare={(a, b) => `${b >= a ? '+' : '−'}${fmt(Math.abs(b - a), digits)}`}
+    />
   )
 }
 
-function Bars({ values, labels, unit, highlightLast = true }: { values: number[]; labels: string[]; unit: string; highlightLast?: boolean }) {
-  // `peak` es el máximo real (0 con todo a cero); `max` solo evita dividir por cero al calcular alturas.
-  const peak = Math.max(0, ...values)
-  const max = Math.max(1, peak)
-  const W = 300
-  const H = 72
-  const slot = W / values.length
-  const bw = Math.min(16, slot * 0.6)
+function Bars({ values, labels, unit, extra, average }: { values: number[]; labels: string[]; unit: string; extra?: (i: number) => TipRow[]; average?: number }) {
+  const ticks = new Set(pickEvenly(labels, 3).map((t) => t.i))
   return (
-    <figure className="m-0">
-      <svg viewBox={`0 0 ${W} ${H}`} className="block h-auto w-full" role="img" aria-label={values.map((v, i) => `${labels[i]}: ${fmt(v, v % 1 ? 1 : 0)} ${unit}`).join('; ')}>
-        <line x1={0} x2={W} y1={H - 0.5} y2={H - 0.5} stroke="var(--color-border)" />
-        {values.map((v, i) => {
-          const h = v > 0 ? Math.max(2, (v / max) * (H - 4)) : 0
-          return (
-            <rect
-              key={i}
-              className="chart-bar"
-              style={mi(i)}
-              x={i * slot + (slot - bw) / 2}
-              y={H - h}
-              width={bw}
-              height={h}
-              fill="var(--color-accent)"
-              opacity={highlightLast && i === values.length - 1 ? 1 : 0.6}
-            />
-          )
-        })}
-      </svg>
-      <figcaption className="mt-1 flex justify-between text-[11px] text-subtle">
-        <span>{labels[0]}</span>
-        {peak > 0 && <span>máx. {fmt(peak, 0)} {unit}</span>}
-        <span>{labels[labels.length - 1]}</span>
-      </figcaption>
-    </figure>
+    <BarChart
+      name="en la semana"
+      label={values.map((v, i) => `${labels[i]}: ${fmt(v, v % 1 ? 1 : 0)} ${unit}`).join('; ')}
+      fmt={(v) => `${fmt(v, v % 1 ? 1 : 0)} ${unit}`}
+      fmtTick={(v) => fmt(v, v % 1 ? 1 : 0)}
+      bars={values.map((v, i) => ({ key: labels[i], title: `Semana del ${labels[i]}`, value: v, strong: i === values.length - 1, tick: ticks.has(i) ? labels[i] : undefined, extra: extra?.(i) }))}
+      height={112}
+      refs={average ? [{ y: average }] : []}
+    />
+  )
+}
+
+/** Dónde cae el ratio de carga: el tramo estable (0,8–1,3) en el centro y los saltos a la derecha. Mismos topes que loadBand. */
+function RatioScale({ ratio, label }: { ratio: number; label: string }) {
+  const top = 2
+  const pos = (v: number) => `${(Math.min(top, Math.max(0, v)) / top) * 100}%`
+  const zones = [
+    { to: 0.8, color: 'var(--color-subtle)', name: 'baja' },
+    { to: 1.3, color: 'var(--level-1)', name: 'estable' },
+    { to: 1.5, color: 'var(--level-3)', name: 'alta' },
+    { to: top, color: 'var(--level-4)', name: 'muy alta' },
+  ]
+  return (
+    <div role="img" aria-label={label}>
+      <div className="relative h-5">
+        <div className="chart-fill absolute inset-x-0 top-1.5 flex h-2 gap-[2px]">
+          {zones.map((z, i) => (
+            <span key={z.name} style={{ flex: z.to - (zones[i - 1]?.to ?? 0), background: z.color, opacity: ratio < z.to && ratio >= (zones[i - 1]?.to ?? 0) ? 1 : 0.45 }} />
+          ))}
+        </div>
+        <span className="absolute top-0 -ml-[1.5px] h-5 w-[3px] bg-text shadow-[0_0_0_2px_var(--color-surface)] transition-[left] duration-500" style={{ left: pos(ratio) }} />
+      </div>
+      <div className="chart-axis relative h-3.5">
+        {[0.8, 1.3, 1.5].map((v) => (
+          <span key={v} className="absolute -translate-x-1/2" style={{ left: pos(v) }}>
+            {fmt(v, 1)}
+          </span>
+        ))}
+      </div>
+    </div>
   )
 }
 
@@ -268,7 +273,7 @@ export function PerformancePanel({
             )}
           </div>
         </div>
-        <Spark points={vo2.slice(-60)} label="Evolución del VO2max de Garmin" />
+        <Spark points={vo2.slice(-60)} name="VO2max" label="Evolución del VO2max de Garmin" />
         <p className="text-[11px] text-subtle">
           VO2max: estimación de Garmin con FC y ritmo. VDOT: calculado con tu mejor esfuerzo de 5 km o más de los últimos 90 días (Daniels).
         </p>
@@ -360,17 +365,18 @@ export function PerformancePanel({
         <div className="grid grid-cols-3 gap-2">
           <div className="flex flex-col">
             <span className="readout-k">7 días</span>
-            <span className="readout-v">{load.acute}</span>
+            <span className="readout-v"><CountUp text={fmt(load.acute)} /></span>
           </div>
           <div className="flex flex-col">
             <span className="readout-k">Media sem.</span>
-            <span className="readout-v">{load.chronic}</span>
+            <span className="readout-v"><CountUp text={fmt(load.chronic)} /></span>
           </div>
           <div className="flex flex-col">
             <span className="readout-k">Ratio</span>
             <span className={cx('readout-v', load.band ? BAND[load.band].cls : '')}>{load.ratio === null ? '—' : fmt(load.ratio, 2)}</span>
           </div>
         </div>
+        {load.ratio !== null && load.band && <RatioScale ratio={load.ratio} label={`Ratio ${fmt(load.ratio, 2)}: ${BAND[load.band].label.toLowerCase()}`} />}
         <p className="text-[13px] text-muted">
           {load.band
             ? BAND[load.band].copy
@@ -378,7 +384,7 @@ export function PerformancePanel({
               ? `Vuelves tras ${load.comeback.gapDays} días sin entrenar: durante 3 semanas no hay media con la que compararte. Sube poco a poco.`
               : 'Hacen falta unas 3 semanas con carga registrada para calcular el ratio.'}
         </p>
-        <Bars values={load.weeks.map((w) => w.load)} labels={load.weeks.map((w) => shortDate(w.week))} unit="carga" />
+        <Bars values={load.weeks.map((w) => w.load)} labels={load.weeks.map((w) => shortDate(w.week))} unit="carga" average={load.chronic} />
         <p className="text-[11px] text-subtle">
           Carga de Garmin por sesión (o, si falta, minutos por zona de FC × 1–5). Ratio = 7 días ÷ media semanal de 28 días; por debajo de 1,3 la
           subida es suave. Sirve para ver saltos de carga, no para predecir lesiones. Incluye todos los deportes.
@@ -387,16 +393,15 @@ export function PerformancePanel({
 
       {mix && (
         <Panel title="Intensidad · 28 días" right={<span className="readout-k">{Math.round(mix.totalMin / 60)} h con FC</span>}>
-          <div className="flex h-3 w-full overflow-hidden" role="img" aria-label={`Suave ${Math.round(mix.low * 100)}%, moderado ${Math.round(mix.mid * 100)}%, intenso ${Math.round(mix.high * 100)}%`}>
-            <span className="h-3 bg-success" style={{ width: `${mix.low * 100}%` }} />
-            <span className="h-3 bg-warning" style={{ width: `${mix.mid * 100}%` }} />
-            <span className="h-3 bg-danger" style={{ width: `${mix.high * 100}%` }} />
-          </div>
-          <ul className="flex flex-col gap-1 text-[13px]">
-            <Row k="Suave (Z1–Z2)" v={`${Math.round(mix.low * 100)} %`} cls="text-success" />
-            <Row k="Moderado (Z3)" v={`${Math.round(mix.mid * 100)} %`} cls="text-warning" />
-            <Row k="Intenso (Z4–Z5)" v={`${Math.round(mix.high * 100)} %`} cls="text-danger" />
-          </ul>
+          <ShareBar
+            cols={1}
+            label="Reparto por intensidad"
+            items={[
+              { key: 'low', label: 'Suave (Z1–Z2)', value: mix.low, color: 'var(--level-1)', detail: formatDuration(Math.round(mix.low * mix.totalMin)) },
+              { key: 'mid', label: 'Moderado (Z3)', value: mix.mid, color: 'var(--level-3)', detail: formatDuration(Math.round(mix.mid * mix.totalMin)) },
+              { key: 'high', label: 'Intenso (Z4–Z5)', value: mix.high, color: 'var(--level-4)', detail: formatDuration(Math.round(mix.high * mix.totalMin)) },
+            ]}
+          />
           <p className="text-[13px] text-muted">
             {mix.low >= 0.75
               ? 'Buena base: la mayor parte de tu tiempo es suave, como en el modelo 80/20.'
@@ -414,7 +419,17 @@ export function PerformancePanel({
       )}
 
       <Panel title="Volumen de carrera · 12 semanas">
-        <Bars values={weeks.map((w) => w.km)} labels={weeks.map((w) => shortDate(w.week))} unit="km" />
+        <Bars values={weeks.map((w) => w.km)} labels={weeks.map((w) => shortDate(w.week))}
+          unit="km"
+          extra={(i) =>
+            weeks[i].runs
+              ? [
+                  { label: weeks[i].runs === 1 ? 'carrera' : 'carreras', value: String(weeks[i].runs) },
+                  { label: 'la más larga', value: `${fmt(weeks[i].longest, 1)} km` },
+                ]
+              : []
+          }
+        />
         <ul className="flex flex-col gap-1">
           <Row
             k="Esta semana"
@@ -467,7 +482,7 @@ export function PerformancePanel({
             ) : null
           }
         >
-          <Spark points={recentEff} label="Velocidad por pulsación en rodajes suaves" />
+          <Spark points={recentEff} name="m/min por ppm" digits={2} label="Velocidad por pulsación en rodajes suaves" />
           <p className="text-[13px] text-muted">
             {effTrend === null
               ? 'Metros por minuto por pulsación en tus rodajes suaves.'
@@ -531,27 +546,18 @@ export function WorkoutAdvanced({ w, hrMax = null }: { w: Workout; hrMax?: numbe
       {zTotal > 0 && (
         <div className="flex flex-col gap-1">
           <span className="text-[12px] text-subtle">Zonas de FC</span>
-          <div className="flex h-2 w-full overflow-hidden" aria-hidden>
-            {z!.map((s, i) => (
-              <span
-                key={i}
-                className="h-2"
-                style={{ width: `${(s / zTotal) * 100}%`, background: ZONE_COLORS[i] }}
-                title={`Z${i + 1}: ${Math.round(s / 60)} min`}
-              />
-            ))}
-          </div>
-          <span className="font-mono text-[11px] text-muted">
-            {z!.map((s, i) => `Z${i + 1} ${Math.round(s / 60)}′`).join(' · ')}
-          </span>
-          {hrMax ? (
-            <span className="font-mono text-[11px] text-subtle">
-              {zoneRanges(hrMax)
-                .map(([lo, hi], i) => `Z${i + 1} ${lo}–${hi}`)
-                .join(' · ')}{' '}
-              ppm
-            </span>
-          ) : null}
+          <ShareBar
+            cols={1}
+            label="Tiempo en cada zona"
+            items={z!.map((s, i) => ({
+              key: `z${i + 1}`,
+              label: `Z${i + 1} ${ZONE_NAMES[i]}`,
+              value: s,
+              color: ZONE_COLORS[i],
+              detail: `${Math.round(s / 60)} min`,
+              hint: hrMax ? `${zoneRanges(hrMax)[i][0]}–${zoneRanges(hrMax)[i][1]} ppm` : undefined,
+            }))}
+          />
         </div>
       )}
       {avgZone > 0 && (

@@ -40,10 +40,10 @@ export const RELEVANCE_LABEL: Record<FinanceRelevance, string> = {
 
 /** Color (token CSS) de cada relevancia en barras y chips. */
 export const RELEVANCE_COLOR: Record<FinanceRelevance, string> = {
-  NE: 'var(--color-success)',
-  LI: 'var(--color-accent)',
-  SUP: 'var(--color-warning)',
-  TON: 'var(--color-danger)',
+  NE: 'var(--chart-1)',
+  LI: 'var(--chart-2)',
+  SUP: 'var(--chart-3)',
+  TON: 'var(--chart-4)',
 }
 
 export function toFormKind(kind: FinanceKind): { kind: FormKind; dir: TransferDir } {

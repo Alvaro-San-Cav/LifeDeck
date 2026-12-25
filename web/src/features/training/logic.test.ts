@@ -19,6 +19,8 @@ import {
   weekLabel,
   weekStartOf,
   weekStats,
+  dailyMinutes,
+  weekStatsUpTo,
   weeklySeries,
   weeklyStreak,
   workoutMetrics,
@@ -134,8 +136,31 @@ describe('semana', () => {
   it('weeklySeries: 8 semanas con km y sesiones', () => {
     const s = weeklySeries(list, TODAY, 8, TZ)
     expect(s).toHaveLength(8)
-    expect(s[7]).toEqual({ week: '2026-11-09', km: 13.2, sessions: 4 })
-    expect(s[6]).toEqual({ week: '2026-11-02', km: 20, sessions: 1 })
+    expect(s[7]).toMatchObject({ week: '2026-11-09', km: 13.2, sessions: 4 })
+    expect(s[6]).toMatchObject({ week: '2026-11-02', km: 20, sessions: 1 })
+  })
+
+  it('weeklySeries: el desglose por deporte suma el total de sesiones', () => {
+    for (const p of weeklySeries(list, TODAY, 8, TZ)) expect(Object.values(p.kinds).reduce((a, k) => a + k.sessions, 0)).toBe(p.sessions)
+  })
+
+  it('dailyMinutes: antes del primer entreno no hay dato; después, un día sin sesión es 0', () => {
+    const xs = [w({ started_at: '2026-11-12T18:00:00Z', duration_min: 40 }), w({ started_at: '2026-11-12T08:00:00Z', duration_min: 20 })]
+    const d = dailyMinutes(xs, TODAY, 5, TZ)
+    expect(d.map((x) => [x.date, x.value])).toEqual([
+      ['2026-11-11', null],
+      ['2026-11-12', 60],
+      ['2026-11-13', 0],
+      ['2026-11-14', 0],
+      ['2026-11-15', 0],
+    ])
+    expect(d[1].items.map((x) => x.duration_min)).toEqual([20, 40])
+  })
+
+  it('weekStatsUpTo: compara la semana a medias solo hasta el mismo día', () => {
+    const xs = [w({ started_at: '2026-11-03T18:00:00Z' }), w({ started_at: '2026-11-06T18:00:00Z' })]
+    expect(weekStatsUpTo(xs, '2026-11-04', TZ).total).toBe(1)
+    expect(weekStatsUpTo(xs, '2026-11-08', TZ).total).toBe(2)
   })
 
   it('weekLabel', () => {

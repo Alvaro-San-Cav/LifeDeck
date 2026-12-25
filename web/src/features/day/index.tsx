@@ -14,12 +14,12 @@ import { CATS, average, blocks, catLabel, explained, fmtDur, known, type Cat, ty
 
 /** Color de cada categoría (variables del tema). «Sin clasificar» va rayado, no relleno. */
 const COLOR: Record<Cat, string> = {
-  sleep: 'var(--color-accent-2)',
-  training: 'var(--color-success)',
+  sleep: 'var(--chart-5)',
+  training: 'var(--chart-1)',
   move: 'var(--color-muted)',
-  screen: 'var(--color-warning)',
-  work: 'var(--color-accent)',
-  computer: 'color-mix(in srgb, var(--color-accent) 45%, transparent)',
+  screen: 'var(--chart-3)',
+  work: 'var(--chart-2)',
+  computer: 'color-mix(in srgb, var(--chart-2) 45%, transparent)',
   out: 'var(--color-text)',
   home: 'var(--color-border)',
   unknown: 'transparent',

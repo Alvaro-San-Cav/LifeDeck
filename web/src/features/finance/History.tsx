@@ -1,9 +1,9 @@
 // Histórico de meses: ingresos y gastos por mes fiscal, con la media de gasto de los meses cerrados.
 // Tocar un mes lo abre en el resumen y en los movimientos. Solo variables CSS de index.css.
 import type { KeyboardEvent } from 'react'
+import { ChartFrame } from '../../components/chart'
 import { cx } from '../../components/ui'
 import { mi } from '../../lib/motion'
-import { useDesktopWidth } from '../../lib/useDesktop'
 import { formatEur, formatSignedEur, monthLabel, monthShort, rateLabel, type HistoryPoint } from './logic'
 
 const INCOME = 'var(--color-muted)'
@@ -24,19 +24,10 @@ export function HistoryCard({
   current: string
   onSelect: (month: string) => void
 }) {
-  const [ref, px] = useDesktopWidth<SVGSVGElement>()
   if (points.length < 2) return null
 
-  const W = px ?? 300
-  const H = px ? 132 : 112
-  const top = 8
   const bottom = 16
-  const plotH = H - top - bottom
   const max = Math.max(1, ...points.map((p) => Math.max(p.ingresos, p.gastos))) * 1.05
-  const slot = W / points.length
-  const barW = Math.max(3, Math.min(12, slot * 0.28))
-  const gap = 2
-  const y = (v: number) => top + plotH * (1 - Math.min(v, max) / max)
   const sel = points.find((p) => p.month === selected) ?? points[points.length - 1]
 
   const keySelect = (month: string) => (e: KeyboardEvent<SVGGElement>) => {
@@ -64,7 +55,33 @@ export function HistoryCard({
         </ul>
       </header>
 
-      <svg ref={ref} viewBox={`0 0 ${W} ${H}`} className="block h-auto w-full" role="group" aria-label="Ingresos y gastos por mes">
+      <ChartFrame
+        group
+        cursor="none"
+        height={128}
+        label="Ingresos y gastos por mes"
+        xs={points.map((_, i) => (i + 0.5) / points.length)}
+        tip={(i) => {
+          const p = points[i]
+          return {
+            title: monthLabel(p.month),
+            rows: [
+              { label: 'ingresos', value: formatEur(p.ingresos, false), color: INCOME },
+              { label: 'gastos', value: formatEur(p.gastos, false), color: SPEND },
+              { label: `ahorro · ${rateLabel(p.tasa)}`, value: formatSignedEur(p.ahorro, false) },
+            ],
+          }
+        }}
+      >
+        {({ W, H, sel: hover }) => {
+          const top = 8
+          const plotH = H - top - bottom
+          const slot = W / points.length
+          const barW = Math.max(3, Math.min(14, slot * 0.3))
+          const gap = 2
+          const y = (v: number) => top + plotH * (1 - Math.min(v, max) / max)
+          return (
+            <>
         {points.map((p, i) => {
           const cx0 = slot * i + slot / 2
           const isSel = p.month === sel.month
@@ -79,9 +96,8 @@ export function HistoryCard({
               onClick={() => onSelect(p.month)}
               onKeyDown={keySelect(p.month)}
               className="cursor-pointer outline-none [&:focus-visible>rect:first-of-type]:stroke-accent [&:focus-visible>rect:first-of-type]:[stroke-width:2]"
-              opacity={isSel ? 1 : 0.55}
+              opacity={hover === null ? (isSel ? 1 : 0.6) : hover === i ? 1 : 0.35}
             >
-              <title>{label}</title>
               {/* Zona táctil: toda la columna del mes. */}
               <rect x={slot * i + 1} y={0} width={slot - 2} height={H} fill={isSel ? 'var(--color-surface-2)' : 'transparent'} />
               {p.ingresos > 0 && (
@@ -92,7 +108,6 @@ export function HistoryCard({
                   y={y(p.ingresos)}
                   width={barW}
                   height={top + plotH - y(p.ingresos)}
-                  rx={2}
                   fill={INCOME}
                 />
               )}
@@ -104,7 +119,6 @@ export function HistoryCard({
                   y={y(p.gastos)}
                   width={barW}
                   height={top + plotH - y(p.gastos)}
-                  rx={2}
                   fill={SPEND}
                 />
               )}
@@ -112,7 +126,7 @@ export function HistoryCard({
                 x={cx0}
                 y={H - 3}
                 textAnchor="middle"
-                fontSize={10}
+                fontSize={slot < 24 ? 8.5 : 10}
                 fill={isSel ? 'var(--color-text)' : 'var(--color-muted)'}
               >
                 {monthShort(p.month, current)}
@@ -132,7 +146,10 @@ export function HistoryCard({
             pointerEvents="none"
           />
         )}
-      </svg>
+            </>
+          )
+        }}
+      </ChartFrame>
 
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-[12px]">
         <span className="text-text">

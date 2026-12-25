@@ -1,5 +1,6 @@
 // Rendimiento · tendencias de salud de Garmin: medias y evolución de pasos, pulso en reposo frente a tu base, estrés e intensidad.
 import { useMemo, useState } from 'react'
+import { LineChart } from '../../components/chart'
 import { DailyBars, Kpi, Panel } from '../../components/media'
 import { Segmented, cx } from '../../components/ui'
 import { addDays } from '../../lib/dates'
@@ -16,45 +17,8 @@ const RANGES: { value: Range; label: string }[] = [
   { value: '365', label: '1 año' },
 ]
 
-/** Línea simple de una serie con hueco si faltan más de 3 días. */
-function TrendLine({ pts, color, fmt, base, marks }: { pts: readonly { date: string; v: number }[]; color: string; fmt: (v: number) => string; base?: number | null; marks?: readonly string[] }) {
-  if (pts.length < 2) return null
-  const W = 300
-  const H = 64
-  const t = (d: string) => Date.parse(d + 'T00:00:00Z')
-  const t0 = t(pts[0].date)
-  const span = Math.max(1, t(pts[pts.length - 1].date) - t0)
-  const vals = pts.map((p) => p.v)
-  const lo = Math.min(...vals, base ?? Infinity)
-  const hi = Math.max(...vals, base ?? -Infinity)
-  const pad = Math.max(1, (hi - lo) * 0.15)
-  const y = (v: number) => H - ((v - lo + pad) / (hi - lo + 2 * pad)) * H
-  let d = ''
-  pts.forEach((p, i) => {
-    const gap = i > 0 && t(p.date) - t(pts[i - 1].date) > 3 * 86_400_000
-    d += `${i === 0 || gap ? 'M' : 'L'}${(((t(p.date) - t0) / span) * W).toFixed(1)},${y(p.v).toFixed(1)}`
-  })
-  return (
-    <figure className="m-0">
-      <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="block h-16 w-full" role="img" aria-label={`De ${fmt(pts[0].v)} a ${fmt(pts[pts.length - 1].v)}`}>
-        {base != null && <line x1="0" x2={W} y1={y(base)} y2={y(base)} stroke="var(--color-muted)" strokeWidth="1" strokeDasharray="4 3" vectorEffect="non-scaling-stroke" />}
-        <path d={d} fill="none" stroke={color} strokeWidth="1.5" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
-      </svg>
-      {marks && marks.length > 0 && (
-        <span aria-hidden className="relative mt-1 block h-1.5">
-          {marks.map((m) => (
-            <span key={m} className="absolute top-0 h-1.5 w-1.5 -translate-x-1/2 bg-danger" style={{ left: `${((t(m) - t0) / span) * 100}%` }} />
-          ))}
-        </span>
-      )}
-      <figcaption className="mt-1 flex justify-between text-[11px] text-subtle">
-        <span>mín. {fmt(Math.min(...vals))}</span>
-        {base != null && <span>- - tu base {fmt(base)}</span>}
-        <span>máx. {fmt(Math.max(...vals))}</span>
-      </figcaption>
-    </figure>
-  )
-}
+const ms = (d: string) => Date.parse(`${d}T12:00:00`)
+const day = (x: number) => new Date(x).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' }).replaceAll('.', '')
 
 const signed = (v: number, unit = '') => `${formatSigned(v)}${unit}`
 
@@ -81,6 +45,7 @@ export function HealthTrends({ today }: { today: string }) {
   const stressD = halfDelta(stress)
   const intensity = intensityWeek(rows, today)
   const withData = rhr.length
+  const highAt = new Set(high.map(ms))
 
   return (
     <Panel title="Tendencias de salud" right={<span className="readout-k">{withData} días con datos</span>}>
@@ -116,10 +81,25 @@ export function HealthTrends({ today }: { today: string }) {
           <span className="text-[13px] text-muted">{check.advice}</span>
         </div>
       )}
-      <TrendLine pts={rhr} color="var(--color-danger)" fmt={(v) => `${n(v)} ppm`} base={base} marks={high} />
+      {rhr.length > 1 && (
+        <LineChart
+          series={[{ label: 'en reposo', color: 'var(--color-danger)', area: true, pts: rhr.map((p) => ({ x: ms(p.date), y: p.v })) }]}
+          height={116}
+          label={`Pulso en reposo de ${n(rhr[0].v)} a ${n(rhr[rhr.length - 1].v)} ppm`}
+          fmt={(v) => `${n(v)} ppm`}
+          fmtTick={n}
+          fmtX={day}
+          // Más de 3 días sin reloj: la línea se corta.
+          gap={3.5 * 86_400_000}
+          refs={base != null ? [{ y: base, label: `tu base ${n(base)}` }] : []}
+          flag={(x) => (highAt.has(x) ? 'var(--color-warning)' : null)}
+          note={(x) => (highAt.has(x) ? 'Disparado sobre tu base' : undefined)}
+          compare={(a, b) => signed(b - a, ' ppm')}
+        />
+      )}
       <p className="text-[12px] text-subtle">
         {high.length
-          ? `${high.length} ${high.length === 1 ? 'día' : 'días'} con el pulso 5+ ppm sobre tu base (marcados en rojo): mira qué pasó la noche antes (sueño, alcohol, cena tarde, estrés).`
+          ? `${high.length} ${high.length === 1 ? 'día' : 'días'} con el pulso 5+ ppm sobre tu base (marcados en amarillo): mira qué pasó la noche antes (sueño, alcohol, cena tarde, estrés).`
           : 'Ningún día con el pulso disparado sobre tu base en este periodo.'}
         {rhrD !== null && Math.abs(rhrD) >= 1 && (rhrD < 0 ? ' La tendencia baja: tu forma aeróbica mejora.' : ' La tendencia sube: revisa descanso y carga de entreno.')}
       </p>

@@ -1,11 +1,13 @@
 // Relaciones: eliges un objetivo (sueño, ánimo, VFC, gasto…) y ves qué otras variables de TODAS las fuentes se mueven
 // con él, el mismo día o el anterior. Solo salen las que se repiten en las dos mitades del periodo y superan al azar.
-import { useMemo, useState } from 'react'
+import { useLayoutEffect, useMemo, useState, type PointerEvent } from 'react'
+import { TipBox } from '../../components/chart'
 import { Panel } from '../../components/media'
 import { EmptyState, Page, Segmented, cx } from '../../components/ui'
 import { IconChip } from '../../components/hudIcons'
 import { todayLocal } from '../../lib/dates'
 import { inSentence } from '../../lib/factFormat'
+import { mi } from '../../lib/motion'
 import { MIN_PAIRS, pairs, relations, strength, type FactDay, type FactVar, type Relation } from '../../lib/relations'
 import { isSupabaseConfigured } from '../../lib/supabase'
 import { WINDOWS, useFacts, type WindowDays } from './api'
@@ -168,27 +170,86 @@ export function RelationsPage() {
   )
 }
 
-const SW = 300
-const SH = 150
-const PAD = 6
+const SH = 180
+const PAD = 8
 
+/** Un punto por día. Se lee el más cercano al dedo o al ratón, sin tener que acertarle. */
 function Scatter({ days, r, driver, target }: { days: readonly FactDay[]; r: Relation; driver: FactVar; target: FactVar }) {
   const ps = useMemo(() => pairs(days, r.driver, target.key, r.lag), [days, r, target])
+  const [box, setBox] = useState<HTMLDivElement | null>(null)
+  const [W, setW] = useState(320)
+  const [sel, setSel] = useState<number | null>(null)
+  useLayoutEffect(() => {
+    if (!box || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(([e]) => e.contentRect.width > 0 && setW(Math.round(e.contentRect.width)))
+    ro.observe(box)
+    return () => ro.disconnect()
+  }, [box])
   const xs = ps.map((p) => p.x)
   const ys = ps.map((p) => p.y)
   const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)]
-  const px = (x: number) => PAD + ((x - x0) / (x1 - x0 || 1)) * (SW - 2 * PAD)
+  const px = (x: number) => PAD + ((x - x0) / (x1 - x0 || 1)) * (W - 2 * PAD)
   const py = (y: number) => SH - PAD - ((y - y0) / (y1 - y0 || 1)) * (SH - 2 * PAD)
+  const pick = (e: PointerEvent<HTMLDivElement>) => {
+    const b = e.currentTarget.getBoundingClientRect()
+    const [mx, my] = [e.clientX - b.left, e.clientY - b.top]
+    let best = -1
+    let dist = Infinity
+    ps.forEach((p, i) => {
+      const d = Math.hypot(px(p.x) - mx, py(p.y) - my)
+      if (d < dist) [best, dist] = [i, d]
+    })
+    setSel(best >= 0 ? best : null)
+  }
+  const p = sel !== null ? ps[sel] : undefined
+  const means = [
+    { y: r.low.mean, color: 'var(--color-muted)', label: `con menos: ${fmtValue(target, r.low.mean)}` },
+    { y: r.high.mean, color: 'var(--color-accent)', label: `con más: ${fmtValue(target, r.high.mean)}` },
+  ]
+  // El rótulo de la media alta va por encima de su línea y el de la baja por debajo: juntas no se pisan.
+  const topMean = r.low.mean > r.high.mean ? 0 : 1
   return (
-    <figure className="m-0 flex flex-col gap-1 border-t border-border pt-2">
-      <svg viewBox={`0 0 ${SW} ${SH}`} className="block h-auto w-full" role="img" aria-label={`${ps.length} días: ${driver.label} frente a ${target.label}`}>
-        <line x1={PAD} x2={SW - PAD} y1={py(r.low.mean)} y2={py(r.low.mean)} stroke="var(--color-border)" strokeDasharray="2 4" />
-        <line x1={PAD} x2={SW - PAD} y1={py(r.high.mean)} y2={py(r.high.mean)} stroke="var(--color-accent)" strokeDasharray="2 4" opacity={0.6} />
-        {ps.map((p) => (
-          <circle key={p.date} cx={px(p.x)} cy={py(p.y)} r={2} fill={p.weekend ? 'var(--color-accent-2)' : 'var(--color-text)'} opacity={0.75} />
-        ))}
-      </svg>
-      <figcaption className="flex flex-wrap justify-between gap-x-3 text-[11px] text-subtle">
+    <figure className="m-0 flex flex-col gap-1.5 border-t border-border pt-3">
+      <div ref={setBox} className="chart-plot relative" style={{ height: SH }} onPointerMove={pick} onPointerDown={pick} onPointerLeave={(e) => e.pointerType === 'mouse' && setSel(null)} onPointerCancel={() => setSel(null)}>
+        <svg width="100%" height={SH} viewBox={`0 0 ${W} ${SH}`} className="block" role="img" aria-label={`${ps.length} días: ${driver.label} frente a ${target.label}`}>
+          {ps.map((q, i) => (
+            <circle
+              key={q.date}
+              className="chart-dot"
+              style={mi(i % 30)}
+              cx={px(q.x)}
+              cy={py(q.y)}
+              r={sel === i ? 5.5 : 2.75}
+              fill={q.weekend ? 'var(--chart-3)' : 'var(--chart-2)'}
+              opacity={sel === null ? 0.75 : sel === i ? 1 : 0.35}
+              stroke={sel === i ? 'var(--color-text)' : 'none'}
+              strokeWidth={1.5}
+            />
+          ))}
+          {means.map((m, i) => (
+            <g key={m.label} pointerEvents="none">
+              <line x1={0} x2={W} y1={py(m.y)} y2={py(m.y)} stroke={m.color} strokeWidth={1.25} strokeDasharray="6 4" />
+              <text x={i ? W - 2 : 2} y={py(m.y) + (i === topMean ? -5 : 13)} textAnchor={i ? 'end' : 'start'} className="chart-note is-strong">
+                {m.label}
+              </text>
+            </g>
+          ))}
+        </svg>
+        {p && (
+          <div aria-hidden className="chart-tip cut-sm" style={{ ...(px(p.x) < W / 2 ? { left: px(p.x) + 12 } : { right: W - px(p.x) + 12 }), ...(py(p.y) < SH / 2 ? {} : { top: 'auto', bottom: 2 }) }}>
+            <TipBox
+              tip={{
+                title: `${new Date(`${p.date}T12:00:00`).toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short' })}${p.weekend ? ' · finde' : ''}`,
+                rows: [
+                  { label: inSentence(target.label), value: fmtValue(target, p.y) },
+                  { label: inSentence(driver.label), value: fmtValue(driver, p.x) },
+                ],
+              }}
+            />
+          </div>
+        )}
+      </div>
+      <figcaption className="flex flex-wrap justify-between gap-x-3 text-[11px] text-muted">
         <span>
           → {inSentence(driver.label)} ({fmtValue(driver, x0)} a {fmtValue(driver, x1)})
         </span>
@@ -196,7 +257,7 @@ function Scatter({ days, r, driver, target }: { days: readonly FactDay[]; r: Rel
           ↑ {inSentence(target.label)} ({fmtValue(target, y0)} a {fmtValue(target, y1)})
         </span>
         <span>
-          <span className="text-accent-2">●</span> fin de semana · mitades: {r.halves.map((h) => (h === null ? '—' : h.toFixed(2).replace('.', ','))).join(' y ')}
+          <span className="mr-1 inline-block h-2 w-2 rounded-full bg-[var(--chart-2)]" aria-hidden />laborable <span className="mr-1 ml-2 inline-block h-2 w-2 rounded-full bg-[var(--chart-3)]" aria-hidden />fin de semana · mitades: {r.halves.map((h) => (h === null ? '—' : h.toFixed(2).replace('.', ','))).join(' y ')}
         </span>
       </figcaption>
     </figure>

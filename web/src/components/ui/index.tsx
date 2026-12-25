@@ -8,11 +8,13 @@ import {
   useEffect,
   useEffectEvent,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type ButtonHTMLAttributes,
   type InputHTMLAttributes,
   type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react'
 import { createPortal } from 'react-dom'
@@ -154,15 +156,41 @@ export function Segmented<T extends string>({
     if (next !== selected) onChange(options[next].value)
     e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]')[next]?.focus()
   }
+  // La marca de la opción activa es una sola pieza que se desliza de una a otra: se ve de dónde vienes. Se mide el
+  // botón (los anchos no son iguales con etiquetas largas, y con `cols` también cambia de fila).
+  const boxRef = useRef<HTMLDivElement>(null)
+  const [thumb, setThumb] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
+  useLayoutEffect(() => {
+    const box = boxRef.current
+    if (!box) return
+    const measure = () => {
+      const b = box.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')
+      const next = b && b.offsetWidth ? { x: b.offsetLeft, y: b.offsetTop, w: b.offsetWidth, h: b.offsetHeight } : null
+      setThumb((t) => (t && next && t.x === next.x && t.y === next.y && t.w === next.w && t.h === next.h ? t : next))
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(measure)
+    ro.observe(box)
+    return () => ro.disconnect()
+  }, [value, options])
   return (
     <div
-      className={cx('flex gap-1 bg-surface-2 p-1 shadow-[inset_0_0_0_1px_var(--color-border)]', className)}
+      ref={boxRef}
+      className={cx('relative flex gap-1 bg-surface-2 p-1 shadow-[inset_0_0_0_1px_var(--color-border)]', className)}
       // Estilo en línea: una clase «grid» competiría con «flex» según el orden de la hoja.
       style={cols ? { display: 'grid', gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` } : undefined}
       role="radiogroup"
       aria-label={label}
       onKeyDown={onKeyDown}
     >
+      {thumb && (
+        <span
+          aria-hidden
+          className="seg-thumb cut-sm edge-on"
+          style={{ width: thumb.w, height: thumb.h, transform: `translate3d(${thumb.x}px, ${thumb.y}px, 0)` }}
+        />
+      )}
       {options.map((o, i) => {
         const on = o.value === value
         return (
@@ -174,10 +202,10 @@ export function Segmented<T extends string>({
             tabIndex={on || (selected < 0 && i === 0) ? 0 : -1}
             onClick={() => onChange(o.value)}
             className={cx(
-              'min-h-9 flex-1 px-2 font-mono text-[12px] font-semibold uppercase tracking-wider transition',
-              on
-                ? 'cut-sm edge-on bg-[color-mix(in_srgb,var(--color-accent)_16%,transparent)] text-accent'
-                : 'text-muted',
+              'relative min-h-9 flex-1 px-2 font-mono text-[12px] font-semibold uppercase tracking-wider transition',
+              on ? 'text-accent' : 'text-muted hover:text-text',
+              // Hasta medir (primer pintado) la marca la lleva el propio botón.
+              on && !thumb && 'cut-sm edge-on bg-[color-mix(in_srgb,var(--color-accent)_16%,transparent)]',
             )}
           >
             {o.label}
@@ -336,6 +364,41 @@ const openSheets: object[] = []
 let scrollerPrevOverflow: string | null = null
 
 /**
+ * Salida de una hoja. Quien la abre la desmonta de golpe (a veces con sus datos), así que no hay nada que animar en
+ * React: se deja un instante una copia inerte del último dibujo, que baja (o se desvanece, en escritorio) y se borra.
+ */
+function playSheetExit(root: HTMLElement, scrollTop: number, dragged: number) {
+  if (!scrambleAnimates() || typeof root.animate !== 'function') return
+  const ghost = root.cloneNode(true) as HTMLElement
+  for (const a of ['role', 'aria-modal', 'aria-label']) ghost.removeAttribute(a)
+  ghost.setAttribute('aria-hidden', 'true')
+  ghost.inert = true
+  ghost.style.pointerEvents = 'none'
+  ghost.querySelectorAll('[id]').forEach((el) => el.removeAttribute('id'))
+  const [back, panel] = [ghost.querySelector<HTMLElement>('[data-sheet-back]'), ghost.querySelector<HTMLElement>('.sheet-panel')]
+  if (!back || !panel) return
+  back.classList.remove('animate-fade-in')
+  panel.classList.remove('animate-sheet-in')
+  document.body.append(ghost)
+  const body = ghost.querySelector('[data-sheet-body]')
+  if (body) body.scrollTop = scrollTop
+  const desktop = window.innerWidth >= 1024
+  const opts: KeyframeAnimationOptions = { duration: desktop ? 140 : 210, easing: 'cubic-bezier(0.4, 0, 1, 1)', fill: 'forwards' }
+  back.animate({ opacity: [1, 0] }, opts)
+  panel.animate(
+    desktop
+      ? { opacity: [1, 0], transform: ['none', 'translateY(8px) scale(0.985)'] }
+      : { transform: [`translateY(${dragged}px)`, 'translateY(100%)'] },
+    opts,
+  )
+  // Con temporizador y no con `finished`: en una pestaña oculta la animación puede no terminar nunca.
+  window.setTimeout(() => ghost.remove(), Number(opts.duration) + 20)
+}
+
+/** Lo que hay que bajar la hoja con el dedo para cerrarla; con un gesto rápido basta menos. */
+const DRAG_CLOSE_PX = 110
+
+/**
  * Bottom sheet modal. Cierra con fondo, botón o Escape. Se pinta en un portal en <body>: dentro de
  * <main> (z-[1], contexto de apilamiento propio) la barra de pestañas quedaba por encima y se podía pulsar.
  */
@@ -359,8 +422,50 @@ export function Sheet({
     return () => playSfx('close')
   }, [open])
 
+  const rootRef = useRef<HTMLDivElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
+  const scrollTop = useRef(0)
+  /** Arrastre de la cabecera hacia abajo (móvil): `dy` es lo que ha bajado la hoja. */
+  const drag = useRef<{ y: number; t: number; dy: number } | null>(null)
+  const dropped = useRef(0)
+
+  // Efecto pasivo: al limpiarse, React ya ha quitado la hoja. Si sigue puesta (StrictMode repite efectos) no se cierra nada.
+  useEffect(() => {
+    const root = rootRef.current
+    if (!open || !root) return
+    scrollTop.current = 0
+    dropped.current = 0
+    return () => {
+      if (!root.isConnected) playSheetExit(root, scrollTop.current, dropped.current)
+    }
+  }, [open])
+
+  const onDragStart = (e: ReactPointerEvent) => {
+    if (e.pointerType === 'mouse' || (e.target as Element).closest('button, a, input, select')) return
+    drag.current = { y: e.clientY, t: e.timeStamp, dy: 0 }
+    e.currentTarget.setPointerCapture?.(e.pointerId)
+  }
+  const onDragMove = (e: ReactPointerEvent) => {
+    const d = drag.current
+    if (!d || !panelRef.current) return
+    d.dy = Math.max(0, e.clientY - d.y)
+    panelRef.current.style.transform = d.dy ? `translateY(${d.dy}px)` : ''
+  }
+  const onDragEnd = (e: ReactPointerEvent) => {
+    const d = drag.current
+    drag.current = null
+    const panel = panelRef.current
+    if (!d || !panel || !d.dy) return
+    const fast = d.dy > 24 && d.dy / Math.max(1, e.timeStamp - d.t) > 0.6
+    if (e.type === 'pointerup' && (d.dy > DRAG_CLOSE_PX || fast)) {
+      dropped.current = d.dy
+      onClose()
+    }
+    // Vuelve a su sitio: porque no llegó, o porque quien la abrió no la cierra (p. ej. pide confirmar).
+    panel.style.transform = ''
+    if (!reducedMotion()) panel.animate?.({ transform: [`translateY(${d.dy}px)`, 'none'] }, { duration: 220, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' })
+  }
   // Evento estable: un onClose en línea del padre no vuelve a ejecutar el efecto (ni el bloqueo de scroll).
   const close = useEffectEvent(() => onClose())
 
@@ -413,8 +518,8 @@ export function Sheet({
 
   if (!open || typeof document === 'undefined') return null
   return createPortal(
-    <div className="fixed inset-0 z-50 flex flex-col justify-end lg:items-center lg:justify-center lg:p-8" role="dialog" aria-modal="true" aria-label={title}>
-      <div aria-hidden className="animate-fade-in absolute inset-0 bg-black/60 backdrop-blur-[2px]" onClick={onClose} />
+    <div ref={rootRef} className="fixed inset-0 z-50 flex flex-col justify-end lg:items-center lg:justify-center lg:p-8" role="dialog" aria-modal="true" aria-label={title}>
+      <div aria-hidden data-sheet-back className="animate-fade-in absolute inset-0 bg-black/60 backdrop-blur-[2px]" onClick={onClose} />
       {/* Centinelas: lo que sale del panel con Tab sin pasar por onKey (campos de fecha y hora) da la vuelta aquí. */}
       <span tabIndex={0} data-sheet-guard className="absolute outline-none" onFocus={() => panelRef.current && focusEdge(panelRef.current, true)} />
       <div
@@ -422,8 +527,15 @@ export function Sheet({
         tabIndex={-1}
         className="sheet-panel animate-sheet-in cut-tr relative mx-auto flex max-h-[92dvh] w-full max-w-lg flex-col bg-bg pb-safe shadow-[inset_0_1px_0_var(--color-accent)] outline-none lg:max-h-[86dvh] lg:max-w-xl lg:pb-0"
       >
-        <div aria-hidden className="grabber mx-auto mt-2 shrink-0 lg:hidden" />
-        <header className="flex min-h-12 shrink-0 items-center gap-2 px-4 pt-1 lg:px-6 lg:pt-3">
+        <div
+          className="shrink-0 touch-none lg:touch-auto"
+          onPointerDown={onDragStart}
+          onPointerMove={onDragMove}
+          onPointerUp={onDragEnd}
+          onPointerCancel={onDragEnd}
+        >
+        <div aria-hidden className="grabber mx-auto mt-2 lg:hidden" />
+        <header className="flex min-h-12 items-center gap-2 px-4 pt-1 lg:px-6 lg:pt-3">
           <h2 className="hud min-w-0 flex-1 truncate text-[14px] text-text">
             <span aria-hidden className="text-accent">
               &gt;
@@ -435,7 +547,8 @@ export function Sheet({
             <X size={16} strokeWidth={2.5} />
           </IconButton>
         </header>
-        <div ref={scrollRef} className="overflow-y-auto overscroll-contain px-4 pt-2 pb-6 lg:px-6">
+        </div>
+        <div ref={scrollRef} data-sheet-body onScroll={(e) => (scrollTop.current = e.currentTarget.scrollTop)} className="overflow-y-auto overscroll-contain px-4 pt-2 pb-6 lg:px-6">
           {children}
         </div>
       </div>

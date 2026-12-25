@@ -3,14 +3,15 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, Dumbbell, Plus } from 'lucide-react'
 import { Button, Column, Columns, EmptyState, IconButton, Page, Segmented, Sheet } from '../../components/ui'
 import { addDays } from '../../lib/dates'
+import { motionReduced } from '../../lib/theme'
 import { useToday } from '../calendar/useToday'
 import { BestSlotCard } from './BestSlot'
 import { PaceWeather } from './PaceWeatherCard'
 import type { Workout } from '../../types/db'
 import { useEffectiveProfile, useGarminMetrics, useGarminStatus, useSyncGarmin, useWorkouts } from './api'
 import { GarminKeyReminder } from './KeyReminder'
-import { exerciseSuggestions, formatKm, groupByWeek, keyReminder, localDay, shouldAutoSync, weekLabel, weekStats, weeklySeries, weeklyStreak } from './logic'
-import { GarminPanel, WeekHud, WeeksChart, WorkoutCard } from './parts'
+import { exerciseSuggestions, formatKm, groupByWeek, keyReminder, localDay, shouldAutoSync, weekLabel, weekStats, weekStatsUpTo, weekStartOf, weeklySeries, weeklyStreak } from './logic'
+import { GarminPanel, TrainingCalendar, WeekHud, WeeksChart, WorkoutCard } from './parts'
 import { WorkoutSheet } from './WorkoutSheet'
 import { PerformancePanel } from './PerformancePanel'
 import { WeightPanel } from './WeightPanel'
@@ -73,6 +74,7 @@ export function TrainingPage() {
     }
   }, [tab])
   const panelRef = useRef<HTMLDivElement>(null)
+  const hudRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     if (new URLSearchParams(location.search).has('garmin')) history.replaceState(null, '', location.pathname)
@@ -96,8 +98,10 @@ export function TrainingPage() {
   const [weekOffset, setWeekOffset] = useState(0)
   const weekRef = addDays(today, weekOffset * 7)
   const stats = useMemo(() => weekStats(list, weekRef), [list, weekRef])
+  // Una semana a medias se compara con la anterior hasta el mismo día.
+  const prevStats = useMemo(() => (weekOffset === 0 ? weekStatsUpTo(list, addDays(today, -7)) : weekStats(list, addDays(weekRef, -7))), [list, today, weekRef, weekOffset])
   const streak = useMemo(() => weeklyStreak(list, today), [list, today])
-  const series = useMemo(() => weeklySeries(list, today, 8), [list, today])
+  const series = useMemo(() => weeklySeries(list, today, 26), [list, today])
   const groups = useMemo(() => groupByWeek(list), [list])
   const shown = groups.find((g) => g.week === stats.week) ?? null
   const oldestWeek = groups.length ? groups[groups.length - 1].week : stats.week
@@ -155,14 +159,16 @@ export function TrainingPage() {
         {/* Escritorio: la salud del día a la izquierda (la curva de pulso gana ancho) y la semana a la derecha.
             Garmin conectado va bajo la salud del día, en la columna izquierda (fila 1fr): así no cae bajo la lista
             de la semana dejando un hueco a la izquierda. En móvil, el orden del código: Garmin al final. */}
-        <Columns layout="main-side" className="flex flex-col gap-4 lg:grid-rows-[auto_1fr]">
+        <Columns layout="main-side" className="flex flex-col gap-4 lg:grid-rows-[auto_auto_1fr]">
         {/* empty:hidden: sin datos de Garmin el panel no pinta nada y no debe dejar un hueco de más en móvil. */}
         <Column className="empty:hidden lg:col-start-1 lg:row-start-1">
           <DailyHealthPanel today={today} workouts={list} />
         </Column>
-        <Column className="flex flex-col gap-4 lg:col-start-2 lg:row-span-2 lg:row-start-1">
+        <Column className="flex flex-col gap-4 lg:col-start-2 lg:row-span-3 lg:row-start-1">
+        <div ref={hudRef} className="scroll-mt-4">
         <WeekHud
           stats={stats}
+          prev={prevStats}
           streak={streak}
           today={today}
           onDay={onDay}
@@ -171,7 +177,7 @@ export function TrainingPage() {
           onNext={nextWeek}
           onToday={weekOffset < 0 ? () => setWeekOffset(0) : undefined}
         />
-        {list.length > 0 && <WeeksChart points={series} />}
+        </div>
         <BestSlotCard today={today} />
 
         <section className="flex flex-col gap-4">
@@ -247,9 +253,25 @@ export function TrainingPage() {
         </section>
         </Column>
 
+        {/* Escritorio: bajo la salud del día, a la izquierda, junto a la lista de sesiones. En móvil, tras la lista. */}
+        <Column className="flex flex-col gap-4 empty:hidden lg:col-start-1 lg:row-start-2">
+          {list.length > 0 && (
+            <WeeksChart
+              points={series}
+              selected={stats.week}
+              onWeek={(week) => {
+                setWeekOffset(Math.round((Date.parse(week) - Date.parse(weekStartOf(today))) / (7 * 86_400_000)))
+                // En móvil el resumen de la semana queda más arriba: se sube hasta él. A la vista ya, no se mueve nada.
+                hudRef.current?.scrollIntoView?.({ behavior: motionReduced() ? 'auto' : 'smooth', block: 'nearest' })
+              }}
+            />
+          )}
+          <TrainingCalendar workouts={list} today={today} onDay={onDay} />
+        </Column>
+
         {/* Conexión con Garmin al final: primero los datos. Sin conectar (formulario), a todo el ancho bajo las dos
             columnas y a un ancho de formulario; conectado, compacto bajo la salud del día. */}
-        <Column className={st?.connected ? 'lg:col-start-1 lg:row-start-2' : 'lg:col-span-2 lg:row-start-3 lg:max-w-2xl'}>
+        <Column className={st?.connected ? 'lg:col-start-1 lg:row-start-3' : 'lg:col-span-2 lg:row-start-4 lg:max-w-2xl'}>
         <div ref={panelRef} className="scroll-mt-4">
           {status.isPending ? null : status.isError ? (
             <p className="px-1 text-[13px] text-danger">No se pudo comprobar Garmin.</p>

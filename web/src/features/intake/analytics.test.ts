@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { creatineSaturation, fmtMinute, patterns, relChange, supplementDetail } from './analytics'
+import { creatineSaturation, fmtMinute, kindHistory, patterns, relChange, supplementDetail } from './analytics'
 import { addDays } from '../../lib/dates'
 import { quickPicks, type IntakeLog, type Substance } from './logic'
 
@@ -91,5 +91,27 @@ describe('quickPicks', () => {
     expect(p[3].doneToday).toBe(true)
     expect(p[0].doneToday).toBe(false)
     expect(quickPicks(logs, today, 2)).toHaveLength(2)
+  })
+})
+
+describe('kindHistory', () => {
+  it('reparte cada día por tipo y distingue «nada» de «aún no lo apuntabas»', () => {
+    const logs = [
+      row('caffeine', 'coffee', today, '08:00', 95),
+      row('caffeine', 'coffee', today, '12:00', 95),
+      row('caffeine', 'tea', today, '17:00', 40),
+      row('caffeine', 'tea', addDays(today, -2), '23:30', 40), // cuenta en su día local
+      row('alcohol', 'beer_m', today, '20:00', 13),
+    ]
+    const h = kindHistory(logs, 'caffeine', today, 5)
+    expect(h.days.map((d) => d.value)).toEqual([null, null, 40, 0, 230])
+    expect(h.days[4].parts).toEqual([
+      { kind: 'coffee', value: 190, count: 2 },
+      { kind: 'tea', value: 40, count: 1 },
+    ])
+    expect(h.kinds.map((k) => [k.kind, k.count])).toEqual([
+      ['coffee', 2],
+      ['tea', 2],
+    ])
   })
 })

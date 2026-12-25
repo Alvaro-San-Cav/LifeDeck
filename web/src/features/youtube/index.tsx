@@ -410,7 +410,7 @@ export function YoutubePage() {
             <div className={COLS}>
               <div className={COL}>
                 <Panel title="Evolución">
-                  <DailyBars data={a.perDay} value={(d) => d.seconds} fmt={fmtSeconds} floor={60} stretch="lg:h-44" />
+                  <DailyBars data={a.perDay} value={(d) => d.seconds} fmt={fmtSeconds} floor={60} />
                 </Panel>
                 <Panel title="Cuándo ves">
                   <Heatmap heat={a.heat} />

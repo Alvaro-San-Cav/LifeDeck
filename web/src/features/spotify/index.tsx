@@ -421,7 +421,7 @@ export function SpotifyPage() {
             <div className={PAIR}>
               <Panel title="Evolución">
                 {sum.plays ? (
-                  <DailyBars data={perDay} value={(d) => d.min} fmt={fmtMinutes} floor={10} stretch="lg:h-28" />
+                  <DailyBars data={perDay} value={(d) => d.min} fmt={fmtMinutes} floor={10} />
                 ) : (
                   <p className="text-[13px] text-subtle">Sin música en este periodo.</p>
                 )}

@@ -37,15 +37,18 @@ const renderPanel = (workouts: Workout[], props: Partial<Parameters<typeof Perfo
   )
 
 describe('PerformancePanel', () => {
-  it('con todas las semanas a cero no dice «máx. 1»; con datos, el máximo real', () => {
+  /** Lo que se lee de la semana en curso al recorrer la gráfica de un panel. */
+  const reading = (panel: string) => within(screen.getByRole('region', { name: panel })).getByRole('slider').getAttribute('aria-valuetext')
+
+  it('con todas las semanas a cero no inventa escala; con datos, la cifra real', () => {
     // Última carrera hace 200 días: ni volumen ni carga en las semanas que se pintan.
     const { unmount } = renderPanel([w(200)])
-    const empty = screen.getByRole('region', { name: 'Volumen de carrera · 12 semanas' })
-    expect(within(empty).queryByText(/máx\./)).toBeNull()
-    expect(within(screen.getByRole('region', { name: 'Carga de entrenamiento' })).queryByText(/máx\./)).toBeNull()
+    expect(reading('Volumen de carrera · 12 semanas')).toMatch(/ 0 km/)
+    // Sin nada que medir no hay marcas en el eje (antes: «máx. 1»).
+    expect(within(screen.getByRole('region', { name: 'Volumen de carrera · 12 semanas' })).queryByText('1')).toBeNull()
     unmount()
     renderPanel([w(1)])
-    expect(within(screen.getByRole('region', { name: 'Volumen de carrera · 12 semanas' })).getByText('máx. 8 km')).toBeInTheDocument()
+    expect(reading('Volumen de carrera · 12 semanas')).toMatch(/ 8 km.*carrera 1.*la más larga 8/)
   })
 
   it('técnica: una diferencia que redondea a cero es «igual», sin «-0» ni veredicto; el resto con «−» y veredicto', () => {
@@ -84,7 +87,7 @@ describe('PerformancePanel', () => {
     expect(within(screen.getByRole('region', { name: 'Volumen de carrera · 12 semanas' })).getByRole('img', { name: /: 8,5 km$/ })).toBeInTheDocument()
     const load = within(screen.getByRole('region', { name: 'Carga de entrenamiento' }))
     expect(load.getByRole('img', { name: /: 1\.250 carga$/ })).toBeInTheDocument()
-    expect(load.getByText('máx. 1.250 carga')).toBeInTheDocument()
+    expect(load.getByRole('slider')).toHaveAttribute('aria-valuetext', expect.stringContaining('1.250 carga'))
   })
 
   it('esta semana por debajo de la media: la diferencia con «−» (U+2212)', () => {

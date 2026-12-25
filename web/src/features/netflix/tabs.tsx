@@ -149,7 +149,7 @@ export function SummaryTab({ all, views, sum, from, today, periodTag }: TabProps
       )}
       {sum.timed && sum.ms > 0 && (
         <Panel title="Minutos por día" className={cx('lg:order-1', showYears && WIDE)}>
-          <DailyBars data={perDay} value={(d) => d.min} fmt={fmtMinutes} floor={30} stretch={showYears ? 'lg:h-36' : 'lg:h-48'} />
+          <DailyBars data={perDay} value={(d) => d.min} fmt={fmtMinutes} floor={30} />
         </Panel>
       )}
     </div>

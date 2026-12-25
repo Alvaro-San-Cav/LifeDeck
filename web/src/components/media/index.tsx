@@ -2,7 +2,9 @@
 // barras diarias con media y barras por hora tocables.
 import { useState, type ReactNode } from 'react'
 import { cx } from '../ui'
-import { mi } from '../../lib/motion'
+import { BarChart } from '../chart'
+import { pickEvenly } from '../chart/logic'
+import { CountUp } from '../CountUp'
 
 /** `className` (opcional) se suma al panel; p. ej. para que ocupe dos columnas en una rejilla de escritorio. */
 export function Panel({ id, title, right, className, children }: { id?: string; title: string; right?: ReactNode; className?: string; children: ReactNode }) {
@@ -23,35 +25,35 @@ export function Kpi({ k, v, sub, tone }: { k: string; v: string; sub?: string; t
   return (
     <div className="panel cut-sm flex min-w-0 flex-col gap-1 p-3">
       <span className="readout-k">{k}</span>
-      <span className="readout-v truncate">{v}</span>
+      <span className="readout-v truncate">
+        <CountUp text={v} />
+      </span>
       {sub && <span className={cx('text-[11px]', tone === 'success' ? 'text-success' : tone === 'danger' ? 'text-danger' : 'text-subtle')}>{sub}</span>}
     </div>
   )
 }
 
-/** Con el dibujo estirado, las líneas conservan su grosor y su discontinua (solo en escritorio: en móvil no cambia nada). */
-const NSS = 'lg:[vector-effect:non-scaling-stroke]'
+const dayLabel = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short' }).replaceAll('.', '')
+const shortDay = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' }).replaceAll('.', '')
 
 /**
  * Barras por día (media diaria por semana si hay más de 90 días) con la media global en discontinua.
  * `value` saca el número de cada día (null = día sin dato: no cuenta en las medias y su hueco queda sin barra);
- * `fmt` lo escribe; `floor` es el mínimo del eje (que un día flojo no parezca enorme).
- * `stretch` (opcional, p. ej. 'lg:h-40'): altura fija en escritorio y el dibujo se estira a lo ancho. Sin él la
- * altura sale de la proporción 300×96, que en una columna ancha de escritorio queda demasiado alta. Mientras la
- * caja conserve esa proporción (móvil, sin la clase activa) se ve exactamente igual.
+ * `fmt` lo escribe; `floor` es el mínimo del eje (que un día flojo no parezca enorme); `name`, la magnitud que se lee
+ * al recorrer las barras.
  */
 export function DailyBars<T extends { date: string }>({
   data,
   value,
   fmt,
   floor,
-  stretch,
+  name = 'al día',
 }: {
   data: readonly T[]
   value: (d: T) => number | null
   fmt: (x: number) => string
   floor: number
-  stretch?: string
+  name?: string
 }) {
   if (!data.length) return null
   const weekly = data.length > 90
@@ -59,45 +61,49 @@ export function DailyBars<T extends { date: string }>({
   const mean = (xs: number[]) => (xs.length ? xs.reduce((a, x) => a + x, 0) / xs.length : null)
   const known = (s: readonly T[]) => s.map(value).filter((x): x is number => x !== null)
   // Cada tramo promedia solo sus días con dato; sin ninguno queda en null (hueco, no un 0).
-  const buckets: { label: string; avg: number | null }[] = []
+  const buckets: { from: string; to: string; avg: number | null }[] = []
   for (let i = data.length; i > 0; i -= step) {
     const s = data.slice(Math.max(0, i - step), i)
-    buckets.unshift({ label: s[0].date, avg: mean(known(s)) })
+    buckets.unshift({ from: s[0].date, to: s[s.length - 1].date, avg: mean(known(s)) })
   }
-  // `peak` es el dato (el mejor día o semana) y es lo que se rotula; `max` es solo el tope del eje, con su suelo.
   const peak = Math.max(...buckets.map((b) => b.avg ?? 0))
-  const max = Math.max(floor, peak)
-  // Escala nunca 0: con todo a cero (y floor 0) las alturas y la línea de media salían NaN.
-  const scale = max || 1
   // Media de todos los días con dato, no de los tramos: un primer tramo semanal parcial pesaría como una semana entera.
   const avgAll = mean(known(data))
-  const W = 300
-  const H = 96
-  const slot = W / buckets.length
-  const barW = Math.max(1, Math.min(14, slot * 0.7))
-  const yAvg = avgAll !== null ? H - (avgAll / scale) * (H - 4) : null
+  const ticks = new Set(pickEvenly(buckets, buckets.length < 8 ? 3 : 4).map((t) => t.i))
+  const versus = (v: number) => {
+    if (!avgAll) return undefined
+    const p = Math.round((v / avgAll - 1) * 100)
+    return p ? `${p > 0 ? '+' : '−'}${Math.abs(p)} % frente a tu media` : 'En tu media'
+  }
   return (
     <figure className="m-0">
-      <svg
-        viewBox={`0 0 ${W} ${H}`}
-        preserveAspectRatio={stretch ? 'none' : undefined}
-        className={cx('block h-auto w-full', stretch)}
-        role="img"
-        aria-label={avgAll !== null ? `Media diaria ${fmt(avgAll)}; máximo ${fmt(peak)}.` : 'Sin datos.'}
-      >
-        <line x1={0} x2={W} y1={H - 0.5} y2={H - 0.5} stroke="var(--color-border)" className={stretch ? NSS : undefined} />
-        {buckets.map((b, i) => {
-          const h = b.avg !== null && b.avg > 0 ? Math.max(2, (b.avg / scale) * (H - 4)) : 0
-          return <rect key={b.label} className="chart-bar" style={mi(i)} x={i * slot + (slot - barW) / 2} y={H - h} width={barW} height={h} fill="var(--color-accent)" opacity={i === buckets.length - 1 ? 1 : 0.7} />
-        })}
-        {yAvg !== null && <line x1={0} x2={W} y1={yAvg} y2={yAvg} stroke="var(--color-warning)" strokeDasharray="3 4" className={stretch ? NSS : undefined} />}
-      </svg>
-      <figcaption className="mt-1 flex justify-between text-[11px] text-subtle">
+      <BarChart
+        name={name}
+        height={104}
+        floor={floor}
+        fmt={fmt}
+        maxBar={16}
+        label={avgAll !== null ? `Media diaria ${fmt(avgAll)}; máximo ${fmt(peak)}.` : 'Sin datos.'}
+        bars={buckets.map((b, i) => ({
+          key: b.from,
+          title: weekly ? `${shortDay(b.from)} – ${shortDay(b.to)}` : dayLabel(b.from),
+          value: b.avg,
+          strong: i === buckets.length - 1,
+          tick: ticks.has(i) ? shortDay(b.from) : undefined,
+          note: b.avg !== null ? versus(b.avg) : undefined,
+        }))}
+        refs={avgAll !== null ? [{ y: avgAll }] : []}
+      />
+      <figcaption className="mt-1 flex justify-between text-[11px] text-muted">
         <span>
           {weekly ? 'Media diaria por semana' : 'Por día'}
           {avgAll !== null && ` · máx. ${fmt(peak)}`}
         </span>
-        {avgAll !== null && <span className="text-warning">— media {fmt(avgAll)}</span>}
+        {avgAll !== null && (
+          <span>
+            <span aria-hidden>- - </span>media {fmt(avgAll)}
+          </span>
+        )}
       </figcaption>
     </figure>
   )

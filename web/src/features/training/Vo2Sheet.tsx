@@ -2,6 +2,7 @@
 // salud y un plan para subirlo con tus pulsaciones y ritmos. Los datos personales se editan en Ajustes.
 import { type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
+import { LineChart } from '../../components/chart'
 import { Sheet, cx } from '../../components/ui'
 import { addDays } from '../../lib/dates'
 import type { ISODate } from '../../types/db'
@@ -84,31 +85,21 @@ function LevelBar({ vo2, t, label }: { vo2: number; t: [number, number, number, 
   )
 }
 
+const day = (x: number) => new Date(x).toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: '2-digit' }).replaceAll('.', '')
+
 function Spark({ points }: { points: readonly Point[] }) {
-  if (points.length < 2) return <p className="text-[13px] text-subtle">Aún no hay suficiente historial.</p>
-  const W = 300
-  const H = 64
+  if (points.length < 2) return <p className="text-[13px] text-muted">Aún no hay suficiente historial.</p>
   const vs = points.map((p) => p.value)
-  const lo = Math.min(...vs) - 0.5
-  const hi = Math.max(...vs) + 0.5
-  const t0 = Date.parse(points[0].date)
-  const t1 = Date.parse(points[points.length - 1].date)
-  const x = (d: string) => ((Date.parse(d) - t0) / Math.max(1, t1 - t0)) * W
-  const y = (v: number) => H - 4 - ((v - lo) / (hi - lo)) * (H - 8)
-  const d = points.map((p, i) => `${i ? 'L' : 'M'}${x(p.date).toFixed(1)},${y(p.value).toFixed(1)}`).join(' ')
   return (
-    <figure className="m-0 chart-scan">
-      <svg viewBox={`0 0 ${W} ${H}`} className="chart-line-reveal block h-auto w-full" role="img" aria-label={`VO2max de ${fmt(vs[0])} a ${fmt(vs[vs.length - 1])}`}>
-        <path d={d} fill="none" stroke="var(--color-accent)" strokeWidth={1.5} />
-      </svg>
-      <figcaption className="flex justify-between text-[11px] text-subtle">
-        <span>{points[0].date.split('-').reverse().join('/')}</span>
-        <span>
-          mín. {fmt(Math.min(...vs))} · máx. {fmt(Math.max(...vs))}
-        </span>
-        <span>{points[points.length - 1].date.split('-').reverse().join('/')}</span>
-      </figcaption>
-    </figure>
+    <LineChart
+      series={[{ label: 'VO2max', color: 'var(--color-accent)', area: true, pts: points.map((p) => ({ x: Date.parse(`${p.date}T12:00:00`), y: p.value })) }]}
+      height={116}
+      label={`VO2max de ${fmt(vs[0])} a ${fmt(vs[vs.length - 1])}`}
+      fmt={(v) => fmt(v)}
+      fmtX={day}
+      extrema
+      compare={(a, b) => `${b >= a ? '+' : '−'}${fmt(Math.abs(b - a))}`}
+    />
   )
 }
 

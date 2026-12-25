@@ -133,6 +133,23 @@ describe('IntakePage · apuntar rápido', () => {
   })
 })
 
+describe('IntakePage · simular un café', () => {
+  it('dice con cuánto llegarías a la cama y no apunta nada', () => {
+    addMutate.mockClear()
+    h.logs = [{ id: 'a', substance: 'caffeine', kind: 'coffee', amount: 95, taken_at: new Date(NOW - 3_600_000).toISOString() }]
+    wrap()
+    const options = within(screen.getByRole('group', { name: 'Simular una toma más' }))
+    const coffee = options.getByRole('button', { name: 'Café' })
+    fireEvent.click(coffee)
+    expect(coffee).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByText(/Al acostarte pasarías de/)).toBeInTheDocument()
+    fireEvent.click(coffee)
+    expect(screen.queryByText(/Al acostarte pasarías de/)).not.toBeInTheDocument()
+    expect(addMutate).not.toHaveBeenCalled()
+    h.logs = []
+  })
+})
+
 describe('IntakePage · relaciones', () => {
   it('cruza la cafeína al acostarte con la puntuación de sueño', () => {
     h.weightKg = 75

@@ -1,11 +1,15 @@
 // Consumo: alcohol, cafeína, nicotina y suplementos de un toque, con cafeína activa al acostarte,
 // alcohol estimado y qué suplementos faltan hoy.
 import { Check, ChevronLeft, ChevronRight, Coffee, Eye, EyeOff, Pencil, Target, X } from 'lucide-react'
-import { useMemo, useState } from 'react'
-import { DailyBars, HourBars, Kpi, Panel } from '../../components/media'
+import { useMemo, useRef, useState, type PointerEvent } from 'react'
+import { BarChart, LineChart, useSeen } from '../../components/chart'
+import { hourTicks } from '../../components/chart/logic'
+import { mi } from '../../lib/motion'
+import { HourBars, Kpi, Panel } from '../../components/media'
 import { Button, Column, Columns, EmptyState, Input, Page, Segmented, Sheet, cx } from '../../components/ui'
 import { WEEKDAY_SHORT, addDays, localDateOf, todayLocal } from '../../lib/dates'
 import { encodeIconField } from '../../lib/iconCatalog'
+import { motionReduced } from '../../lib/theme'
 import { isSupabaseConfigured } from '../../lib/supabase'
 import { useArchiveHabit, useCreateHabit, useHabits } from '../habits/api'
 import { AutoHabits } from '../habits/AutoHabits'
@@ -15,6 +19,7 @@ import { useNow } from '../today/hub/useNow'
 import { useAthleteProfile, useBodyWeights, useEffectiveProfile } from '../training/api'
 import { creatineSaturation, fmtMinute, fmtPct, patterns, relChange, supplementDetail, type Adherence } from './analytics'
 import { INTAKE_DAYS, useDeleteIntake, useIntake, useUpdateIntakeTime } from './api'
+import { HistoryPanel } from './HistoryPanel'
 import { WeekPanel } from './WeekPanel'
 import { atDayTime, logsOfDay, weekStart } from './week'
 import { CrossesPanel } from './CrossesPanel'
@@ -27,7 +32,6 @@ import {
   UNITS,
   atTime,
   bacAt,
-  byDay,
   BAC_ELIM_RANGE,
   CAFFEINE_HALF_LIFE_RANGE_H,
   caffeineActive,
@@ -89,6 +93,7 @@ export function IntakePage() {
   const [pickedWeek, setWeek] = useState<string | null>(null)
   const monday = pickedWeek ?? weekStart(day)
   const isToday = day === today
+  const dayRef = useRef<HTMLDivElement>(null)
   const selectDay = (d: string) => {
     setDay(d === today ? null : d)
     setWeek(weekStart(d))
@@ -105,7 +110,6 @@ export function IntakePage() {
   const bac = bacAt(logs, now, body)
   const lastNic = lastTaken(logs, 'nicotine', now)
   const freeAlcohol = daysWithout(logs, 'alcohol', today)
-  const series = byDay(logs, substance, today, 30)
   const habits = useHabits()
   const createHabit = useCreateHabit()
   /** Suplementos con objetivo diario: hábitos que se marcan solos al apuntarlos aquí. */
@@ -353,6 +357,7 @@ export function IntakePage() {
 
             <WeekPanel logs={logs} today={today} monday={monday} minMonday={weekStart(minDay)} onWeek={setWeek} selected={day} onSelect={selectDay} />
 
+            <div ref={dayRef} className="scroll-mt-4">
             <Panel
               title={isToday ? 'Hoy' : 'Día'}
               right={
@@ -372,6 +377,9 @@ export function IntakePage() {
               {dayLogs.length === 0 ? (
                 <p className="text-[13px] text-muted">{isToday ? 'Aún no has apuntado nada hoy.' : `Nada apuntado el ${dayName}. Lo que apuntes arriba irá a este día.`}</p>
               ) : (
+                <DayTrack logs={dayLogs} now={isToday ? now : null} />
+              )}
+              {dayLogs.length > 0 && (
                 <ul className="-my-1 flex flex-col">
                   {dayLogs.map((l) => (
                     <LogRow key={l.id} log={l} onEdit={() => setEditing(l)} onDelete={() => del.mutate(l.id)} />
@@ -390,19 +398,18 @@ export function IntakePage() {
                 </p>
               )}
             </Panel>
+            </div>
 
-            <Panel title={`${SUBSTANCE_LABEL[substance]} · 30 días`}>
-              {series.some((d) => d.count > 0) ? (
-                <DailyBars
-                  data={series}
-                  value={(d) => (substance === 'nicotine' || substance === 'supplement' ? d.count : d.amount)}
-                  fmt={(x) => fmtDay(substance, { amount: x, count: Math.round(x * 10) / 10 })}
-                  floor={substance === 'caffeine' ? 200 : substance === 'alcohol' ? 20 : substance === 'supplement' ? Math.max(1, supps.length) : 5}
-                />
-              ) : (
-                <p className="text-[13px] text-muted">Sin registros de {SUBSTANCE_LABEL[substance].toLowerCase()} en los últimos 30 días.</p>
-              )}
-            </Panel>
+            <HistoryPanel
+              logs={logs}
+              substance={substance}
+              today={today}
+              floor={substance === 'caffeine' ? 200 : substance === 'alcohol' ? 20 : substance === 'supplement' ? Math.max(1, supps.length) : 5}
+              onDay={(d) => {
+                selectDay(d)
+                dayRef.current?.scrollIntoView?.({ behavior: motionReduced() ? 'auto' : 'smooth', block: 'nearest' })
+              }}
+            />
             <PatternsPanel logs={logs} substance={substance} today={today} />
             <CrossesPanel logs={logs} substance={substance} today={today} />
             </Column>
@@ -413,6 +420,37 @@ export function IntakePage() {
       {isSupabaseConfigured && <AutoHabits today={today} />}
       {editing && <EditTimeSheet key={editing.id} log={editing} now={now} onClose={() => setEditing(null)} />}
     </Page>
+  )
+}
+
+const SUBSTANCE_COLOR: Record<Substance, string> = { caffeine: 'var(--chart-3)', alcohol: 'var(--chart-4)', nicotine: 'var(--chart-5)', supplement: 'var(--chart-1)' }
+
+/** Las tomas del día sobre 24 h. Es un vistazo: el detalle (y el lector de pantalla) está en la lista de debajo. */
+function DayTrack({ logs, now }: { logs: readonly IntakeLog[]; now: number | null }) {
+  const at = (t: number) => {
+    const d = new Date(t)
+    return ((d.getHours() * 60 + d.getMinutes()) / 1440) * 100
+  }
+  return (
+    <div aria-hidden>
+      <div className="relative mx-1.5 h-7">
+        <span className="absolute inset-x-0 top-1/2 h-px bg-border" />
+        {[0, 25, 50, 75, 100].map((x) => (
+          <span key={x} className="absolute top-[30%] h-[40%] w-px bg-border" style={{ left: `${x}%` }} />
+        ))}
+        {now !== null && <span className="absolute inset-y-0 w-px bg-text/60" style={{ left: `${at(now)}%` }} />}
+        {logs.map((l, i) => (
+          <span key={l.id} className="absolute top-1/2 -mt-[5px] -ml-[5px]" style={{ left: `${at(Date.parse(l.taken_at))}%` }}>
+            <span className="chart-cell block h-2.5 w-2.5 rotate-45 shadow-[0_0_0_2px_var(--color-surface)]" style={mi(i * 8, { background: SUBSTANCE_COLOR[l.substance] })} />
+          </span>
+        ))}
+      </div>
+      <div className="chart-axis mx-1.5 flex justify-between">
+        {['00', '06', '12', '18', '24'].map((h) => (
+          <span key={h}>{h}</span>
+        ))}
+      </div>
+    </div>
   )
 }
 
@@ -429,6 +467,7 @@ function LogRow({ log, onEdit, onDelete }: { log: IntakeLog; onEdit: () => void;
         onClick={onEdit}
       >
         <span className="tabular w-11 shrink-0 text-accent underline decoration-dotted underline-offset-4">{fmtClock(t)}</span>
+        <span className="h-2 w-2 shrink-0 rotate-45" style={{ background: SUBSTANCE_COLOR[log.substance] }} aria-hidden />
         <span className="min-w-0 flex-1 truncate">{label}</span>
         <span className="readout-k shrink-0">
           {log.substance === 'alcohol' ? fmtUbe(log.amount) : log.substance === 'supplement' ? 'suplemento' : fmtMg(log.amount)}
@@ -490,17 +529,40 @@ function EditTimeSheet({ log, now, onClose }: { log: IntakeLog; now: number; onC
 /** Curva de cafeína activa desde las 06:00 hasta una hora después de acostarte, con el ahora y la hora de dormir. */
 function CaffeinePanel({ logs, now, bed, bedMg }: { logs: IntakeLog[]; now: number; bed: number; bedMg: number }) {
   const { from, to } = caffeineWindow(now, bed)
-  const curve = useMemo(() => caffeineCurve(logs, from, to), [logs, from, to])
+  // Un punto cada 15 min más los dos bordes de cada toma: la subida sale vertical y a su hora, no en rampa.
+  const curve = useMemo(() => {
+    const own = logs.flatMap((l) => (l.substance === 'caffeine' ? [Date.parse(l.taken_at)] : [])).filter((t) => t > from && t <= to)
+    return [...caffeineCurve(logs, from, to), ...own.flatMap((t) => [t - 1, t]).map((t) => ({ t, mg: caffeineActive(logs, t) }))].sort((a, b) => a.t - b.t)
+  }, [logs, from, to])
   const active = caffeineActive(logs, now)
   const tone = caffeineBedTone(bedMg)
   const [fast, slow] = CAFFEINE_HALF_LIFE_RANGE_H.map((h) => caffeineActive(logs, bed, h))
   const cutoff = caffeineCutoff(logs, now, bed)
-  const W = 320
-  const HGT = 96
-  const max = Math.max(200, ...curve.map((p) => p.mg))
-  const x = (t: number) => ((t - from) / (to - from)) * W
-  const y = (mg: number) => HGT - (mg / max) * (HGT - 6)
-  const line = curve.map((p, i) => `${i ? 'L' : 'M'}${x(p.t).toFixed(1)} ${y(p.mg).toFixed(1)}`).join(' ')
+  // Margen por lo rápido que cada uno la elimina: vida media de 3 h (abajo) a 7 h (arriba).
+  const spread = useMemo(() => {
+    const [quick, slowest] = CAFFEINE_HALF_LIFE_RANGE_H
+    return curve.map((p) => ({ x: p.t, lo: caffeineActive(logs, p.t, quick), hi: caffeineActive(logs, p.t, slowest) }))
+  }, [curve, logs])
+  // «¿Y si me tomo otro?»: lo que quedaría con una toma más ahora mismo.
+  const [extra, setExtra] = useState<string | null>(null)
+  const options = useMemo(() => {
+    const count = new Map<string, number>()
+    for (const l of logs) if (l.substance === 'caffeine') count.set(l.kind, (count.get(l.kind) ?? 0) + 1)
+    // Las cuatro que más tomas; a igualdad, el orden del catálogo.
+    return [...UNITS.caffeine].filter((u) => u.kind !== 'decaf').sort((a, b) => (count.get(b.kind) ?? 0) - (count.get(a.kind) ?? 0)).slice(0, 4)
+  }, [logs])
+  const sim = options.find((u) => u.kind === extra)
+  const withSim = useMemo<IntakeLog[]>(
+    () => (sim ? [...logs, { id: 'sim', substance: 'caffeine', kind: sim.kind, amount: sim.amount, taken_at: new Date(now).toISOString() }] : logs),
+    [logs, sim, now],
+  )
+  const simBed = caffeineActive(withSim, bed)
+  const simPts = sim ? [{ x: now, y: caffeineActive(withSim, now) }, ...curve.filter((p) => p.t > now).map((p) => ({ x: p.t, y: caffeineActive(withSim, p.t) }))] : []
+  const doses = logs.flatMap((l) => {
+    const t = Date.parse(l.taken_at)
+    return l.substance === 'caffeine' && t >= from && t <= now ? [{ t, label: unitOf('caffeine', l.kind)?.label ?? l.kind, mg: l.amount }] : []
+  })
+  const max = Math.max(200, ...spread.map((p) => p.hi), ...simPts.map((p) => p.y)) * 1.12
   const verdict =
     tone === 'ok'
       ? 'No debería notarse en tu sueño.'
@@ -510,26 +572,74 @@ function CaffeinePanel({ logs, now, bed, bedMg }: { logs: IntakeLog[]; now: numb
   return (
     <Panel title="Cafeína activa" right={<span className="text-[11px] text-subtle tabular">ahora {fmtMg(active)}</span>}>
       <figure className="m-0">
-        {/* lg:h-36: en escritorio la columna es más ancha y la curva estirada se vería aplanada. */}
-        <svg viewBox={`0 0 ${W} ${HGT}`} className="block h-24 w-full lg:h-36" preserveAspectRatio="none" role="img" aria-label={`Cafeína activa: ${fmtMg(active)} ahora, ${fmtMg(bedMg)} a las ${fmtClock(bed)}`}>
-          <path d={`${line} L${W} ${HGT} L0 ${HGT} Z`} fill="var(--color-accent)" opacity={0.12} />
-          <path d={line} fill="none" stroke="var(--color-accent)" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
-          <line x1={x(now)} x2={x(now)} y1={0} y2={HGT} stroke="var(--color-text)" strokeWidth={1} opacity={0.5} vectorEffect="non-scaling-stroke" />
-          <line x1={x(bed)} x2={x(bed)} y1={0} y2={HGT} stroke="var(--color-warning)" strokeDasharray="3 4" strokeWidth={1} vectorEffect="non-scaling-stroke" />
-        </svg>
-        <figcaption className="mt-1 flex justify-between font-mono text-[10px] text-subtle">
-          <span>{fmtClock(from)}</span>
-          <span>ahora {fmtClock(now)}</span>
-          <span className="text-warning">dormir {fmtClock(bed)}</span>
-        </figcaption>
+        <LineChart
+          series={[
+            { label: 'activa', color: 'var(--color-accent)', area: true, pts: curve.map((p) => ({ x: p.t, y: p.mg })) },
+            ...(sim ? [{ label: `con ${sim.label.toLowerCase()}`, color: 'var(--chart-3)', dash: true, pts: simPts }] : []),
+          ]}
+          spread={spread}
+          marks={doses.map((d) => ({ x: d.t, y: caffeineActive(logs, d.t), color: 'var(--chart-3)' }))}
+          refs={[{ y: 50 }]}
+          yValues={max > 450 ? [50, 200, 400, 600] : [50, 100, 200, 300]}
+          height={148}
+          label={`Cafeína activa: ${fmtMg(active)} ahora, ${fmtMg(bedMg)} a las ${fmtClock(bed)}`}
+          fmt={fmtMg}
+          fmtTick={(v) => String(Math.round(v))}
+          fmtX={fmtClock}
+          xTicks={hourTicks(from, to).map((x) => ({ x, label: fmtClock(x) }))}
+          domainY={[0, max]}
+          vlines={[
+            { x: now, color: 'var(--color-text)', label: 'ahora' },
+            { x: bed, color: 'var(--color-warning)', label: `dormir ${fmtClock(bed)}`, dash: true },
+          ]}
+          note={(t) => {
+            const dose = doses.find((d) => Math.abs(d.t - t) <= 7.5 * 60_000)
+            if (dose) return `${dose.label} a las ${fmtClock(dose.t)} (${fmtMg(dose.mg)})`
+            const s = spread.find((p) => p.x === t)
+            return s && s.hi >= 5 ? `Entre ${fmtMg(s.lo)} y ${fmtMg(s.hi)} según tu metabolismo` : undefined
+          }}
+          end={false}
+        />
+        <figcaption className="mt-1.5 text-[11px] text-muted">Rombos: tus tomas. Franja clara: margen según lo rápido que la elimines. - - 50 mg: a partir de ahí se nota al dormir.</figcaption>
       </figure>
+      {bed > now && (
+        <div className="flex flex-col gap-2">
+          <span className="readout-k">¿Y si te tomas ahora…?</span>
+          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4" role="group" aria-label="Simular una toma más">
+            {options.map((u) => (
+              <button
+                key={u.kind}
+                type="button"
+                aria-pressed={extra === u.kind}
+                className={cx(
+                  'press cut-sm min-h-11 min-w-0 truncate px-2 text-[13px] transition-colors',
+                  extra === u.kind ? 'bg-[color-mix(in_srgb,var(--chart-3)_22%,transparent)] text-text shadow-[inset_0_0_0_1px_var(--chart-3)]' : 'bg-surface-2 text-muted hover:text-text',
+                )}
+                onClick={() => setExtra(extra === u.kind ? null : u.kind)}
+              >
+                {u.label}
+              </button>
+            ))}
+          </div>
+          <p className="min-h-[1.5em] text-[13px]" aria-live="polite">
+            {sim ? (
+              <>
+                Al acostarte pasarías de {fmtMg(bedMg)} a <span className={cx('tabular', TONE[caffeineBedTone(simBed)])}>{fmtMg(simBed)}</span>.{' '}
+                {caffeineBedTone(simBed) === 'ok' ? 'No debería notarse en tu sueño.' : caffeineBedTone(simBed) === 'warn' ? 'Puede costarte algo más dormirte.' : 'Es probable que retrase tu sueño.'}
+              </>
+            ) : (
+              <span className="text-muted">Solo lo calcula: no apunta nada.</span>
+            )}
+          </p>
+        </div>
+      )}
       <p className="text-[13px]">
         Al acostarte ({fmtClock(bed)}) te quedarán unos <span className={cx('tabular', TONE[tone])}>{fmtMg(bedMg)}</span>
         {bedMg >= 5 && ` (entre ${fmtMg(fast)} y ${fmtMg(slow)}, según lo rápido que la elimines)`}. {verdict}
       </p>
       <p className="text-[12px] text-muted">
         {cutoff === null
-          ? 'Otro café ahora ya llegaría a la hora de dormir.'
+          ? 'Con otro café ahora pasarías de 50 mg al acostarte.'
           : cutoff >= bed
             ? 'Hoy aún cabe un café a cualquier hora.'
             : `Último café sin que afecte: antes de las ${fmtClock(cutoff)}.`}{' '}
@@ -671,22 +781,45 @@ function SupplementsPanel({
   )
 }
 
-/** Tira de los últimos 30 días: cuadro lleno = tomado, hueco = no, tenue = antes de empezar. */
-function DayStrip({ days, label }: { days: (boolean | null)[]; label: string }) {
+/** Últimos 30 días de un suplemento: cuadro lleno = tomado, hueco = no, tenue = antes de empezar. Se lee pasando por encima. */
+function DayStrip({ days, label, since, today }: { days: (boolean | null)[]; label: string; since: string; today: string }) {
+  const [ref, seen] = useSeen<HTMLDivElement>()
+  const [sel, setSel] = useState<number | null>(null)
   const taken = days.filter(Boolean).length
   const counted = days.filter((d) => d !== null).length
+  const short = (d: string) => new Date(`${d}T12:00`).toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short' }).replaceAll('.', '')
+  const read = (e: PointerEvent<HTMLDivElement>) => {
+    const b = e.currentTarget.getBoundingClientRect()
+    if (b.width) setSel(Math.max(0, Math.min(days.length - 1, Math.floor(((e.clientX - b.left) / b.width) * days.length))))
+  }
   return (
-    <div className="flex gap-[2px]" role="img" aria-label={`${label}: ${taken} de ${counted} días en los últimos 30`}>
-      {days.map((d, i) => (
-        <span
-          key={i}
-          className={cx(
-            'h-3 min-w-0 flex-1',
-            d === true ? 'bg-success' : d === false ? 'bg-surface-2 shadow-[inset_0_0_0_1px_var(--color-border)]' : 'bg-surface-2 opacity-40',
-            i === days.length - 1 && 'outline outline-1 outline-offset-1 outline-text/50',
-          )}
-        />
-      ))}
+    <div ref={ref} className={cx('flex flex-col gap-1.5', !seen && 'chart-wait')}>
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-[14px]">{label}</span>
+        <span className={cx('font-mono text-[11px]', sel === null ? 'text-muted' : 'text-text')}>
+          {sel === null ? `desde ${short(since).replace(/^\S+ /, '')}` : `${short(addDays(today, sel - days.length + 1))}: ${days[sel] === null ? 'sin empezar' : days[sel] ? 'tomado' : 'no'}`}
+        </span>
+      </div>
+      <div
+        className="chart-plot flex gap-[2px]"
+        role="img"
+        aria-label={`${label}: ${taken} de ${counted} días en los últimos 30`}
+        onPointerMove={read}
+        onPointerDown={read}
+        onPointerLeave={() => setSel(null)}
+      >
+        {days.map((d, i) => (
+          <span
+            key={i}
+            className={cx(
+              'chart-cell h-4 min-w-0 flex-1',
+              d === true ? 'bg-success' : d === false ? 'bg-surface-2 shadow-[inset_0_0_0_1px_var(--color-border)]' : 'bg-surface-2',
+              sel === i ? 'outline outline-2 outline-text' : i === days.length - 1 && 'outline outline-1 outline-offset-1 outline-text/50',
+            )}
+            style={mi(i)}
+          />
+        ))}
+      </div>
     </div>
   )
 }
@@ -697,6 +830,16 @@ const adh = (a: Adherence) => (a.rate === null ? '—' : fmtPct(a.rate))
 function SupplementAnalysis({ logs, kinds, labels, today }: { logs: IntakeLog[]; kinds: string[]; labels: Record<string, string>; today: string }) {
   const details = useMemo(() => kinds.flatMap((k) => supplementDetail(logs, k, today) ?? []), [logs, kinds, today])
   const creatine = useMemo(() => (kinds.includes('creatine') ? creatineSaturation(logs, today) : null), [logs, kinds, today])
+  const creatinePts = useMemo(
+    () =>
+      kinds.includes('creatine')
+        ? Array.from({ length: 60 }, (_, i) => addDays(today, i - 59)).flatMap((d) => {
+            const at = creatineSaturation(logs, d)
+            return at ? [{ x: Date.parse(`${d}T12:00`), y: at.level }] : []
+          })
+        : [],
+    [logs, kinds, today],
+  )
   if (!details.length) return null
   return (
     <Panel title="Suplementos · análisis">
@@ -706,9 +849,22 @@ function SupplementAnalysis({ logs, kinds, labels, today }: { logs: IntakeLog[];
             <span>Saturación de creatina estimada</span>
             <span className={cx('tabular', creatine.level >= 0.9 ? 'text-success' : 'text-text')}>{fmtPct(creatine.level)}</span>
           </div>
-          <div className="h-2 bg-surface-2 shadow-[inset_0_0_0_1px_var(--color-border)]" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(creatine.level * 100)} aria-label="Saturación de creatina estimada">
-            <div className="h-full bg-success" style={{ width: `${Math.round(creatine.level * 100)}%` }} />
-          </div>
+          {creatinePts.length > 3 ? (
+            <LineChart
+              series={[{ label: 'saturación', color: 'var(--color-success)', area: true, pts: creatinePts }]}
+              height={84}
+              label={`Saturación de creatina estimada: ${fmtPct(creatine.level)}`}
+              fmt={fmtPct}
+              fmtX={(x) => new Date(x).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' }).replaceAll('.', '')}
+              domainY={[0, 1.05]}
+              yValues={[0.5, 1]}
+              refs={[{ y: 0.9, label: 'saturado: 90 %', below: true }]}
+            />
+          ) : (
+            <div className="h-2 bg-surface-2" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(creatine.level * 100)} aria-label="Saturación de creatina estimada">
+              <div className="chart-fill h-full bg-success" style={{ width: `${Math.round(creatine.level * 100)}%` }} />
+            </div>
+          )}
           <p className="text-[12px] text-muted">
             {creatine.level >= 0.9
               ? 'Músculo prácticamente saturado: ahora basta con mantener la toma diaria.'
@@ -720,11 +876,7 @@ function SupplementAnalysis({ logs, kinds, labels, today }: { logs: IntakeLog[];
       <ul className="flex flex-col gap-4">
         {details.map((d) => (
           <li key={d.kind} className="flex flex-col gap-2">
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="text-[14px]">{labels[d.kind] ?? d.kind}</span>
-              <span className="readout-k">desde {new Date(`${d.since}T12:00`).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' })}</span>
-            </div>
-            <DayStrip days={d.last30} label={labels[d.kind] ?? d.kind} />
+            <DayStrip days={d.last30} label={labels[d.kind] ?? d.kind} since={d.since} today={today} />
             <dl className="grid grid-cols-3 gap-x-3 gap-y-1 text-[12px]">
               <div>
                 <dt className="readout-k">7 días</dt>
@@ -766,7 +918,8 @@ function PatternsPanel({ logs, substance, today }: { logs: IntakeLog[]; substanc
   if (!p.last30.daysWith && !p.hours.some(Boolean)) return null
   const fmt = (x: number) => fmtDay(substance, { amount: x, count: Math.round(x * 10) / 10 })
   const change = p.prev30 ? relChange(p.last30.total, p.prev30.total) : null
-  const max = Math.max(...p.weekday.map((v) => v ?? 0), 0.0001)
+  const known = p.weekday.filter((v): v is number => v !== null)
+  const weekAvg = known.length ? known.reduce((a, b) => a + b, 0) / known.length : 0
   const peak = p.weekday.indexOf(Math.max(...p.weekday.map((v) => v ?? -1)))
   const DAY_NAME = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo']
   return (
@@ -780,22 +933,24 @@ function PatternsPanel({ logs, substance, today }: { logs: IntakeLog[]; substanc
           sub={p.prev30 ? `${fmt(p.last30.total)} vs ${fmt(p.prev30.total)}` : 'aún sin 2 meses'}
         />
       </div>
-      <figure className="m-0 flex flex-col gap-1">
+      <figure className="m-0 flex flex-col gap-1.5">
         <figcaption className="readout-k">Media por día de la semana</figcaption>
-        <div className="flex h-16 items-end gap-1.5">
-          {p.weekday.map((v, i) => (
-            <div key={i} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1" aria-label={`${DAY_NAME[i]}: ${v === null ? 'sin datos' : fmt(v)}`} role="img">
-              <span className="block w-full bg-accent" style={{ height: `${v ? Math.max(4, (v / max) * 100) : 0}%`, opacity: i === peak ? 0.95 : 0.5 }} />
-            </div>
-          ))}
-        </div>
-        <div className="flex gap-1.5 font-mono text-[10px] text-subtle">
-          {WEEKDAY_SHORT.map((d) => (
-            <span key={d} className="flex-1 text-center">
-              {d}
-            </span>
-          ))}
-        </div>
+        <BarChart
+          name="de media"
+          label="Media por día de la semana"
+          height={88}
+          maxBar={40}
+          fmt={fmt}
+          bars={p.weekday.map((v, i) => ({
+            key: WEEKDAY_SHORT[i] + i,
+            title: DAY_NAME[i][0].toUpperCase() + DAY_NAME[i].slice(1),
+            value: v,
+            strong: i === peak,
+            tick: WEEKDAY_SHORT[i],
+            note: v && weekAvg ? (Math.round((v / weekAvg - 1) * 100) ? `${v > weekAvg ? '+' : '−'}${Math.abs(Math.round((v / weekAvg - 1) * 100))} % frente a un día medio` : 'Como un día medio') : undefined,
+          }))}
+          refs={weekAvg ? [{ y: weekAvg }] : []}
+        />
         {peak >= 0 && (p.weekday[peak] ?? 0) > 0 && (
           <p className="text-[12px] text-muted">
             Más los {DAY_NAME[peak]}: {fmt(p.weekday[peak] ?? 0)} de media.
@@ -826,6 +981,19 @@ function AlcoholPanel({
 }) {
   const week = logs.filter((l) => l.substance === 'alcohol' && now - Date.parse(l.taken_at) < 7 * 24 * H && Date.parse(l.taken_at) <= now).reduce((a, l) => a + l.amount, 0)
   const [late, soon] = BAC_ELIM_RANGE.map((e) => soberAt(logs, now, body, e))
+  // Curva desde la primera bebida de las últimas 24 h hasta que, eliminándolo despacio, no quede nada.
+  const drinks = logs.flatMap((l) => {
+    const t = Date.parse(l.taken_at)
+    return l.substance === 'alcohol' && t <= now && now - t < 24 * H ? [{ t, label: unitOf('alcohol', l.kind)?.label ?? l.kind }] : []
+  })
+  const curve = (() => {
+    if (!drinks.length || !(body.weightKg > 0)) return null
+    const from = Math.min(...drinks.map((d) => d.t)) - 30 * 60_000
+    const to = Math.max(late ?? 0, now) + 30 * 60_000
+    const ts = [...new Set([...Array.from({ length: Math.floor((to - from) / 600_000) + 1 }, (_, i) => from + i * 600_000), ...drinks.map((d) => d.t)])].sort((a, b) => a - b)
+    const [slow, quick] = BAC_ELIM_RANGE
+    return { drinks, pts: ts.map((x) => ({ x, y: bacAt(logs, x, body) })), spread: ts.map((x) => ({ x, lo: bacAt(logs, x, body, quick), hi: bacAt(logs, x, body, slow) })) }
+  })()
   return (
     <Panel title="Alcohol estimado" right={<span className="text-[11px] text-subtle tabular">7 días: {fmtUbe(week)}</span>}>
       {!(body.weightKg > 0) ? (
@@ -839,6 +1007,26 @@ function AlcoholPanel({
         </p>
       ) : (
         <p className="text-[13px]">Ahora ≈ {fmtBac(0)}: no queda alcohol de lo apuntado.</p>
+      )}
+      {curve && (
+        <LineChart
+          series={[{ label: 'en sangre', color: 'var(--chart-4)', area: true, pts: curve.pts }]}
+          spread={curve.spread}
+          marks={curve.drinks.map((d) => ({ x: d.t, y: bacAt(logs, d.t, body), color: 'var(--chart-4)' }))}
+          height={124}
+          label={`Alcohol estimado en las últimas horas: ahora ${fmtBac(bac)}`}
+          fmt={fmtBac}
+          fmtTick={(v) => v.toLocaleString('es-ES', { maximumFractionDigits: 2 })}
+          fmtX={fmtClock}
+          xTicks={hourTicks(curve.pts[0].x, curve.pts[curve.pts.length - 1].x).map((x) => ({ x, label: fmtClock(x) }))}
+          domainY={[0, Math.max(0.2, ...curve.spread.map((p) => p.hi)) * 1.12]}
+          vlines={[{ x: now, color: 'var(--color-text)', label: 'ahora' }]}
+          note={(t) => {
+            const d = curve.drinks.find((x) => Math.abs(x.t - t) <= 5 * 60_000)
+            return d ? `${d.label} a las ${fmtClock(d.t)}` : undefined
+          }}
+          end={false}
+        />
       )}
       <p className="text-[12px] text-muted">
         Estimación orientativa (fórmula de Widmark con tu peso). No sirve para decidir si puedes conducir: si has bebido, no conduzcas.

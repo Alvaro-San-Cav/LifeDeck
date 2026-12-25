@@ -13,10 +13,10 @@ export const KIND_LABEL: Record<WorkoutKind, string> = {
 }
 
 export const KIND_COLOR: Record<WorkoutKind, string> = {
-  strength: 'var(--color-warning)',
-  boxing: 'var(--color-accent-2)',
-  run: 'var(--color-accent)',
-  other: 'var(--color-success)',
+  strength: 'var(--chart-3)',
+  boxing: 'var(--chart-4)',
+  run: 'var(--chart-1)',
+  other: 'var(--chart-2)',
 }
 
 export const MUSCLE_GROUPS: readonly MuscleGroup[] = ['legs', 'chest', 'back', 'shoulders', 'biceps', 'triceps', 'other']
@@ -191,21 +191,54 @@ export interface WeekPoint {
   week: ISODate
   km: number
   sessions: number
+  /** kg movidos en fuerza. */
+  volume: number
+  /** Sesiones y minutos de cada deporte. */
+  kinds: Record<WorkoutKind, { sessions: number; minutes: number }>
 }
 
-/** Últimas `n` semanas (la más antigua primero) con km corridos y nº de sesiones. */
+/** Últimas `n` semanas (la más antigua primero) con km corridos, volumen de fuerza y sesiones y minutos por deporte. */
 export function weeklySeries(workouts: readonly Workout[], today: ISODate, n = 8, tz?: string): WeekPoint[] {
+  const zero = () => ({ sessions: 0, minutes: 0 })
   const first = addDays(weekStartOf(today), -7 * (n - 1))
-  const pts: WeekPoint[] = Array.from({ length: n }, (_, i) => ({ week: addDays(first, 7 * i), km: 0, sessions: 0 }))
+  const pts: WeekPoint[] = Array.from({ length: n }, (_, i) => ({ week: addDays(first, 7 * i), km: 0, sessions: 0, volume: 0, kinds: { strength: zero(), boxing: zero(), run: zero(), other: zero() } }))
   const idx = new Map(pts.map((p, i) => [p.week, i]))
   for (const w of workouts) {
     const i = idx.get(weekStartOf(localDay(w.started_at, tz)))
     if (i === undefined) continue
     pts[i].sessions++
+    pts[i].kinds[w.kind].sessions++
+    pts[i].kinds[w.kind].minutes += Number(w.duration_min) || 0
+    if (w.kind === 'strength') pts[i].volume += strengthVolume(w.data)
     if (w.kind === 'run') pts[i].km += Number(w.distance_km) || 0
   }
   for (const p of pts) p.km = Math.round(p.km * 10) / 10
   return pts
+}
+
+/** Minutos entrenados cada día de los últimos `days`; antes del primer entreno, null (no son descansos). */
+export function dailyMinutes(workouts: readonly Workout[], today: ISODate, days: number, tz?: string): { date: ISODate; value: number | null; items: Workout[] }[] {
+  const by = new Map<ISODate, Workout[]>()
+  let first: ISODate | null = null
+  for (const w of workouts) {
+    const d = localDay(w.started_at, tz)
+    if (!first || d < first) first = d
+    by.set(d, [...(by.get(d) ?? []), w])
+  }
+  return Array.from({ length: days }, (_, i) => {
+    const date = addDays(today, i - days + 1)
+    const items = (by.get(date) ?? []).sort((a, b) => a.started_at.localeCompare(b.started_at))
+    return { date, value: first && date >= first ? items.reduce((a, w) => a + (Number(w.duration_min) || 0), 0) : null, items }
+  })
+}
+
+/** Resumen de la semana de `today` contando solo hasta ese día: para comparar una semana a medias con la anterior. */
+export function weekStatsUpTo(workouts: readonly Workout[], today: ISODate, tz?: string): WeekStats {
+  return weekStats(
+    workouts.filter((w) => localDay(w.started_at, tz) <= today),
+    today,
+    tz,
+  )
 }
 
 /** Minutos con coma decimal: 2.5 → "2,5", 17.5 → "17,5", 3 → "3". */

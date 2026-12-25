@@ -1,7 +1,9 @@
 // Piezas de la página de Finanzas: apunte rápido, resumen del mes, bandeja y conexiones (PersAcc, Global-Position).
 import { useEffect, useState, type ReactNode } from 'react'
 import { Check, Copy, KeyRound, Link2, Plus, TriangleAlert, Wallet } from 'lucide-react'
+import { ShareBar } from '../../components/chart'
 import { Button, Group, Row, cx } from '../../components/ui'
+import { mi } from '../../lib/motion'
 import type { FinanceEntry, FinanceSnapshot } from '../../types/db'
 import {
   useFinanceToken,
@@ -165,27 +167,10 @@ export function SummaryCard({
       {relTotal > 0 && (
         <div className="flex flex-col gap-2">
           <span className="hud text-[10px] text-muted">Relevancia del gasto</span>
-          {/* La barra es decorativa: la leyenda de debajo da los mismos porcentajes en texto. */}
-          <div className="flex h-2.5 w-full overflow-hidden bg-surface-2" aria-hidden>
-            {RELEVANCE_OPTIONS.map((r) =>
-              shares[r.value] > 0 ? (
-                <span
-                  key={r.value}
-                  style={{ width: `${shares[r.value] * 100}%`, background: RELEVANCE_COLOR[r.value] }}
-                  className="h-full"
-                />
-              ) : null,
-            )}
-          </div>
-          <ul className="grid grid-cols-2 gap-x-4 gap-y-1">
-            {RELEVANCE_OPTIONS.map((r) => (
-              <li key={r.value} className="flex items-center gap-2 text-[12px] text-muted">
-                <span className="h-2 w-2 shrink-0" style={{ background: RELEVANCE_COLOR[r.value] }} aria-hidden />
-                <span className="min-w-0 flex-1 truncate">{RELEVANCE_LABEL[r.value]}</span>
-                <span className="font-mono tabular-nums text-text">{Math.round(shares[r.value] * 100)} %</span>
-              </li>
-            ))}
-          </ul>
+          <ShareBar
+            label="Gasto por relevancia"
+            items={RELEVANCE_OPTIONS.map((r) => ({ key: r.value, label: RELEVANCE_LABEL[r.value], value: shares[r.value], color: RELEVANCE_COLOR[r.value], detail: formatEur(shares[r.value] * relTotal, false) }))}
+          />
         </div>
       )}
 
@@ -193,14 +178,14 @@ export function SummaryCard({
         <div className="flex flex-col gap-2">
           <span className="hud text-[10px] text-muted">Top categorías</span>
           <ul className="flex flex-col gap-1.5">
-            {top.map((c) => (
+            {top.map((c, i) => (
               <li key={c.nombre} className="flex flex-col gap-1">
                 <div className="flex items-baseline justify-between gap-2 text-[13px]">
                   <span className="min-w-0 truncate text-text">{c.nombre}</span>
                   <span className="font-mono tabular-nums text-muted">{formatEur(c.importe, false)}</span>
                 </div>
                 <div className="h-1 w-full bg-surface-2">
-                  <div className="h-full bg-accent" style={{ width: `${topMax ? (c.importe / topMax) * 100 : 0}%` }} />
+                  <div className="chart-fill h-full bg-accent" style={mi(i, { width: `${topMax ? (c.importe / topMax) * 100 : 0}%` })} />
                 </div>
               </li>
             ))}

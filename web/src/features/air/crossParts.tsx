@@ -104,7 +104,7 @@ export function CrossPanel({
         <Segmented label="Qué comparar" value={mode} options={MODES} onChange={setMode} />
         <Segmented label="Aire" value={x} options={AIR_X.map((a) => ({ value: a.key, label: a.label }))} onChange={setX} />
         {mode === 'nights' ? (
-          <Segmented label="Frente a" value={ny} cols={4} options={NIGHT_Y.map((k) => ({ value: k, label: Y_DEF[k].label }))} onChange={setNy} />
+          <Segmented label="Frente a" value={ny} cols={4} options={NIGHT_Y.map((k) => ({ value: k, label: k === 'score' ? 'Nota' : Y_DEF[k].label }))} onChange={setNy} />
         ) : (
           <Segmented label="Frente a" value={dy} options={DAY_Y.map((k) => ({ value: k, label: Y_DEF[k].label }))} onChange={setDy} />
         )}

@@ -126,14 +126,14 @@ function CompareRow({ c }: { c: Compare }) {
   const diff = c.a.mean - c.b.mean
   const sign = diff > 0 ? '+' : diff < 0 ? '−' : '±'
   const bar = (g: Compare['a'], strong: boolean) => (
-    <div className="grid grid-cols-[6.5rem_1fr_auto] items-center gap-2 text-[12px]">
+    <div className="grid grid-cols-[6.5rem_1fr_4.75rem] items-center gap-2 text-[12px]">
       <span className="truncate text-muted">
         {g.label} <span className="text-subtle">({g.n})</span>
       </span>
       <span className="h-2 bg-surface-2">
-        <span className={cx('block h-full', strong ? TONE_BAR[t] : 'bg-subtle')} style={{ width: `${Math.max(3, (Math.abs(g.mean) / max) * 100)}%` }} />
+        <span className={cx('chart-fill block h-full', strong ? TONE_BAR[t] : 'bg-subtle')} style={{ width: `${Math.max(3, (Math.abs(g.mean) / max) * 100)}%` }} />
       </span>
-      <span className="tabular">{fmtCross(g.mean, c.fmt, c.unit)}</span>
+      <span className="text-right tabular">{fmtCross(g.mean, c.fmt, c.unit)}</span>
     </div>
   )
   return (

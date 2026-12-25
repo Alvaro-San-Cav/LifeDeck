@@ -1,10 +1,10 @@
 // Gráficas SVG de sueño. Sólo variables CSS de index.css (sin colores fijos).
+import { ChartFrame, type Tip } from '../../components/chart'
 import { formatDuration, minutesOfDay, nightDurationMin, parseHHMM, timeOf } from './compute'
 import type { KeyboardEvent } from 'react'
 import { formatDayEs, weekdayLetter } from './format'
 import type { SleepLog } from './types'
 import { mi } from '../../lib/motion'
-import { useDesktopWidth } from '../../lib/useDesktop'
 
 /** Props de una zona táctil de la gráfica: clic, foco con teclado y nombre accesible (solo si hay onSelect). */
 function selectable(onSelect: ((date: string) => void) | undefined, date: string, label: string) {
@@ -27,6 +27,17 @@ function selectable(onSelect: ((date: string) => void) | undefined, date: string
   } as const
 }
 
+/** Lo que se lee de una noche al señalarla: horas, horario, puntuación y diferencia con el objetivo. */
+function nightTip(date: string, log: SleepLog | undefined, targetHours?: number): Tip {
+  const dur = nightDurationMin(log)
+  const rows = [{ label: 'en la cama', value: dur === null ? 'sin datos' : formatDuration(dur) }]
+  if (log?.bed_at || log?.wake_at) rows.push({ label: 'horario', value: `${timeOf(log.bed_at) || '--:--'} → ${timeOf(log.wake_at) || '--:--'}` })
+  if (log?.garmin?.score != null) rows.push({ label: 'puntuación Garmin', value: String(log.garmin.score) })
+  if (log?.quality != null) rows.push({ label: 'calidad', value: `${log.quality}/5` })
+  const diff = dur !== null && targetHours ? Math.round(dur - targetHours * 60) : 0
+  return { title: formatDayEs(date), rows, note: diff ? `${formatDuration(Math.abs(diff))} ${diff > 0 ? 'más' : 'menos'} que tu objetivo` : undefined }
+}
+
 /** Barras de duración por noche con línea de objetivo. */
 export function DurationBars({
   dates,
@@ -39,21 +50,27 @@ export function DurationBars({
   targetHours: number
   onSelect?: (date: string) => void
 }) {
-  // Escritorio: a su ancho real y algo más alta (las letras no crecen con la columna).
-  const [ref, px] = useDesktopWidth<SVGSVGElement>()
-  const W = px ?? 280
-  const H = px ? 108 : 84
   const top = 6
   const bottom = 16
-  const plotH = H - top - bottom
   const maxMin = Math.max(10 * 60, targetHours * 60 + 60)
-  const slot = W / dates.length
-  const barW = Math.min(22, slot * 0.56)
-  const y = (min: number) => top + plotH * (1 - Math.min(min, maxMin) / maxMin)
-  const targetY = y(targetHours * 60)
 
   return (
-    <svg ref={ref} viewBox={`0 0 ${W} ${H}`} className="block h-auto w-full" role={onSelect ? 'group' : 'img'} aria-label="Duración de las últimas noches">
+    <ChartFrame
+      group={Boolean(onSelect)}
+      cursor="none"
+      height={92}
+      label="Duración de las últimas noches"
+      xs={dates.map((_, i) => (i + 0.5) / dates.length)}
+      tip={(i) => nightTip(dates[i], byDate.get(dates[i]), targetHours)}
+    >
+      {({ W, H, sel }) => {
+        const plotH = H - top - bottom
+        const slot = W / dates.length
+        const barW = Math.min(22, slot * 0.56)
+        const y = (min: number) => top + plotH * (1 - Math.min(min, maxMin) / maxMin)
+        const targetY = y(targetHours * 60)
+        return (
+          <>
       {dates.map((d, i) => {
         const log = byDate.get(d)
         const dur = nightDurationMin(log)
@@ -61,7 +78,6 @@ export function DurationBars({
         const short = dur !== null && dur < targetHours * 60 - 30
         return (
           <g key={d} {...selectable(onSelect, d, `Editar noche del ${formatDayEs(d)}`)}>
-            <title>{`${formatDayEs(d)}: ${dur === null ? 'sin datos' : formatDuration(dur)}`}</title>
             <rect x={slot * i} y={0} width={slot} height={H} fill="transparent" />
             {dur === null ? (
               <rect x={cx - barW / 2} y={top + plotH - 3} width={barW} height={3} rx={1.5} fill="var(--color-surface-2)" />
@@ -73,9 +89,8 @@ export function DurationBars({
                 y={y(dur)}
                 width={barW}
                 height={top + plotH - y(dur)}
-                rx={4}
                 fill={short ? 'var(--color-warning)' : 'var(--color-accent)'}
-                opacity={short ? 1 : 0.85}
+                opacity={sel === null ? 0.9 : sel === i ? 1 : 0.35}
               />
             )}
             <text x={cx} y={H - 3} textAnchor="middle" fontSize={10} fill="var(--color-muted)">
@@ -94,7 +109,10 @@ export function DurationBars({
         strokeDasharray="3 3"
         pointerEvents="none"
       />
-    </svg>
+          </>
+        )
+      }}
+    </ChartFrame>
   )
 }
 
@@ -121,35 +139,35 @@ export function SleepTimeline({
   targetWake: string
   onSelect?: (date: string) => void
 }) {
-  const [ref, px] = useDesktopWidth<SVGSVGElement>()
-  const W = px ?? 320
-  const H = px ? 300 : 220
-  const left = 30
-  const top = 6
-  const bottom = 14
-  const plotW = W - left - 4
-  const plotH = H - top - bottom
-  const slot = plotW / dates.length
-  const barW = Math.max(3, Math.min(14, slot * 0.6))
-  const y = (pos: number) => top + (Math.min(Math.max(pos, 0), AXIS_SPAN) / AXIS_SPAN) * plotH
+  /** Altura (0–1) de una posición del eje. */
+  const f = (pos: number) => Math.min(Math.max(pos, 0), AXIS_SPAN) / AXIS_SPAN
+  const n = dates.length
   const ticks = [20, 22, 0, 2, 4, 6, 8, 10, 12].map((h) => h * 60)
-  // Con sitio (escritorio), el día del mes cada 2 noches en vez de cada semana.
-  const labelEvery = px && slot >= 16 ? 2 : 7
 
   return (
-    <svg ref={ref} viewBox={`0 0 ${W} ${H}`} className="block h-auto w-full" role={onSelect ? 'group' : 'img'} aria-label="Horario de sueño por noche">
+    <ChartFrame
+      group={Boolean(onSelect)}
+      height={220}
+      label="Horario de sueño por noche"
+      cursor="none"
+      xs={dates.map((_, i) => (i + 0.5) / n)}
+      yTicks={ticks.map((t) => ({ at: f(axisPos(t)), label: String(t / 60).padStart(2, '0') }))}
+      xTicks={dates.flatMap((d, i) => ((n - 1 - i) % (n > 14 ? 7 : 2) === 0 ? [{ at: (i + 0.5) / n, label: String(Number(d.slice(8))) }] : []))}
+      tip={(i) => nightTip(dates[i], byDate.get(dates[i]))}
+    >
+      {({ W, H, sel }) => {
+        const slot = W / n
+        const barW = Math.max(3, Math.min(14, slot * 0.6))
+        const y = (pos: number) => f(pos) * H
+        return (
+          <>
       {ticks.map((t) => (
-        <g key={t}>
-          <line x1={left} x2={W} y1={y(axisPos(t))} y2={y(axisPos(t))} stroke="var(--color-border)" strokeWidth={1} />
-          <text x={left - 4} y={y(axisPos(t)) + 3} textAnchor="end" fontSize={9} fill="var(--color-muted)">
-            {String(t / 60).padStart(2, '0')}
-          </text>
-        </g>
+        <line key={t} x1={0} x2={W} y1={y(axisPos(t))} y2={y(axisPos(t))} stroke="var(--color-border)" strokeWidth={1} />
       ))}
       {[targetBed, targetWake].map((t) => (
         <line
           key={t}
-          x1={left}
+          x1={0}
           x2={W}
           y1={y(axisPos(parseHHMM(t)))}
           y2={y(axisPos(parseHHMM(t)))}
@@ -160,30 +178,23 @@ export function SleepTimeline({
       ))}
       {dates.map((d, i) => {
         const log = byDate.get(d)
-        const cx = left + slot * i + slot / 2
+        const cx = slot * i + slot / 2
         const bed = log?.bed_at ? axisPos(minutesOfDay(log.bed_at)) : null
         const wake = log?.wake_at ? axisPos(minutesOfDay(log.wake_at)) : null
         return (
           <g key={d} {...selectable(onSelect, d, `Editar noche del ${formatDayEs(d)}`)}>
-            <title>
-              {log?.bed_at || log?.wake_at
-                ? `${formatDayEs(d)}: ${timeOf(log.bed_at) || '--:--'} → ${timeOf(log.wake_at) || '--:--'}`
-                : `${formatDayEs(d)}: sin datos`}
-            </title>
-            <rect x={left + slot * i} y={0} width={slot} height={H} fill="transparent" />
+            <rect x={slot * i} y={0} width={slot} height={H} fill="transparent" />
             {bed !== null && wake !== null && wake > bed && (
-              <rect className="chart-bar" style={mi(i)} x={cx - barW / 2} y={y(bed)} width={barW} height={y(wake) - y(bed)} rx={barW / 2} fill="var(--color-accent)" opacity={0.85} />
+              <rect className="chart-bar" style={mi(i)} x={cx - barW / 2} y={y(bed)} width={barW} height={y(wake) - y(bed)} rx={barW / 2} fill="var(--color-accent)" opacity={sel === null ? 0.85 : sel === i ? 1 : 0.35} />
             )}
             {bed !== null && (wake === null || wake <= bed) && <circle cx={cx} cy={y(bed)} r={barW / 2} fill="var(--color-muted)" />}
             {wake !== null && (bed === null || wake <= bed) && <circle cx={cx} cy={y(wake)} r={barW / 2} fill="var(--color-warning)" />}
-            {(dates.length - 1 - i) % labelEvery === 0 && (
-              <text x={cx} y={H - 2} textAnchor="middle" fontSize={9} fill="var(--color-muted)">
-                {Number(d.slice(8))}
-              </text>
-            )}
           </g>
         )
       })}
-    </svg>
+          </>
+        )
+      }}
+    </ChartFrame>
   )
 }

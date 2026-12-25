@@ -371,7 +371,7 @@ export function SteamPage() {
               <div className={COL}>
                 <Panel title="Por día">
                   {total ? (
-                    <DailyBars data={perDay} value={(d) => d.min} fmt={fmtHours} floor={30} stretch="lg:h-44" />
+                    <DailyBars data={perDay} value={(d) => d.min} fmt={fmtHours} floor={30} />
                   ) : (
                     <p className="text-[13px] text-subtle">
                       Aún sin partidas registradas. Steam no da historial: se cuenta desde que conectaste, en cuanto juegues aparecerá aquí.

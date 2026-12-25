@@ -81,7 +81,7 @@ describe('Tendencias de salud', () => {
     expect(kpi('Pasos / día')).toBe('10.000')
     // Antes: «Media diaria 7.667 pasos» (23 días con dato repartidos entre 30).
     expect(screen.getByRole('img', { name: /^Media diaria 10\.000 pasos/ })).toBeInTheDocument()
-    expect(screen.getByText('— media 10.000 pasos')).toBeInTheDocument()
+    expect(screen.getByText('media 10.000 pasos')).toBeInTheDocument()
   })
 
   it('la gráfica de pasos conserva el eje temporal: un día sin dato es un hueco en su sitio, no una barra menos', () => {

@@ -1,26 +1,32 @@
 // Piezas de la página de entreno: HUD semanal, gráfica de 8 semanas, tarjeta de sesión y panel de Garmin.
 import { Activity, ChevronLeft, ChevronRight, Dumbbell, Flame, Footprints, HandFist, RefreshCw } from 'lucide-react'
-import { Button, Field, Input, cx } from '../../components/ui'
-import { WEEKDAY_SHORT, addDays } from '../../lib/dates'
+import { Button, Field, Input, Segmented, cx } from '../../components/ui'
+import { WEEKDAY_SHORT, addDays, weekdayMon0 } from '../../lib/dates'
 import type { ISODate, Workout, WorkoutKind } from '../../types/db'
-import { useState, type FormEvent } from 'react'
+import { useMemo, useState, type FormEvent } from 'react'
 import { garminErrorText, useConnectGarmin, useDisconnectGarmin, type GarminStatus } from './api'
 import {
   KINDS,
   KIND_COLOR,
   KIND_LABEL,
+  dailyMinutes,
   formatDuration,
   formatInt,
   formatKm,
+  formatNum,
+  formatSigned,
   keyDaysLeft,
   keyReminder,
   relativeAgo,
   sessionWhen,
+  weekStartOf,
   workoutMetrics,
   type WeekPoint,
   type WeekStats,
 } from './logic'
-import { mi } from '../../lib/motion'
+import { BarChart, ShareBar } from '../../components/chart'
+import { CalendarHeat } from '../../components/chart/CalendarHeat'
+import { CountUp } from '../../components/CountUp'
 
 /** Nombre completo para el lector de pantalla: la inicial visible («X») se leería «equis». */
 const WEEKDAY_LONG = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'] as const
@@ -33,14 +39,15 @@ export function KindIcon({ kind, size = 16 }: { kind: WorkoutKind; size?: number
   return <Activity {...p} />
 }
 
-function Stat({ label, value, unit }: { label: string; value: string; unit?: string }) {
+function Stat({ label, value, unit, delta }: { label: string; value: string; unit?: string; delta?: string | null }) {
   return (
     <div className="flex min-w-0 flex-col">
       <span className="hud text-[10px] text-muted">{label}</span>
-      <span className="font-mono text-[20px] leading-tight font-semibold text-text tabular">
-        {value}
+      <span className="font-mono text-[20px] leading-tight font-semibold whitespace-nowrap text-text tabular">
+        <CountUp text={value} />
         {unit && <span className="ml-1 text-[11px] text-muted">{unit}</span>}
       </span>
+      {delta && <span className="font-mono text-[11px] text-muted tabular">{delta}</span>}
     </div>
   )
 }
@@ -48,6 +55,7 @@ function Stat({ label, value, unit }: { label: string; value: string; unit?: str
 /** Resumen de la semana actual: tipos, km, minutos, volumen, tira L..D y racha semanal. */
 export function WeekHud({
   stats,
+  prev,
   streak,
   today,
   onDay,
@@ -57,6 +65,8 @@ export function WeekHud({
   onToday,
 }: {
   stats: WeekStats
+  /** La semana anterior; si la vista va a medias, solo hasta el mismo día. */
+  prev?: WeekStats
   streak: number
   today: ISODate
   /** Pulsar un día (hasta hoy): ver/editar sus sesiones o apuntar una. */
@@ -105,7 +115,7 @@ export function WeekHud({
             )}
           </div>
           <p className="font-display text-[36px] leading-none font-bold text-text glow-text tabular">
-            {stats.total}
+            <CountUp text={String(stats.total)} />
             <span className="ml-2 font-mono text-[12px] font-normal text-muted">{stats.total === 1 ? 'sesión' : 'sesiones'}</span>
           </p>
         </div>
@@ -135,19 +145,31 @@ export function WeekHud({
           <span
             key={k}
             className={cx('cut-sm flex items-center gap-1.5 px-2 py-1 font-mono text-[11px]', stats.byKind[k] ? '' : 'opacity-40')}
-            style={{ color: KIND_COLOR[k], boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${KIND_COLOR[k]} 45%, transparent)` }}
+            style={{ boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${KIND_COLOR[k]} 45%, transparent)` }}
           >
-            <KindIcon kind={k} size={12} />
+            <span style={{ color: KIND_COLOR[k] }}>
+              <KindIcon kind={k} size={12} />
+            </span>
             {KIND_LABEL[k]} <span className="font-semibold tabular">{stats.byKind[k]}</span>
           </span>
         ))}
       </div>
 
       <div className="grid grid-cols-3 gap-3">
-        <Stat label="Km" value={formatKm(stats.km)} />
-        <Stat label="Tiempo" value={formatDuration(stats.minutes)} />
-        <Stat label="Volumen" value={formatInt(stats.volume)} unit="kg" />
+        <Stat label="Km" value={formatKm(stats.km)} delta={prev && prev.km > 0 ? formatSigned(stats.km - prev.km, 1) : null} />
+        <Stat
+          label="Tiempo"
+          value={stats.minutes < 60 ? String(stats.minutes) : `${Math.floor(stats.minutes / 60)}:${String(stats.minutes % 60).padStart(2, '0')}`}
+          unit={stats.minutes < 60 ? 'min' : 'h'}
+          delta={prev && prev.minutes > 0 ? `${formatSigned(stats.minutes - prev.minutes)} min` : null}
+        />
+        <Stat label="Volumen" value={formatInt(stats.volume)} unit="kg" delta={prev && prev.volume > 0 ? formatSigned(stats.volume - prev.volume) : null} />
       </div>
+      {prev && prev.total > 0 && (
+        <p className="-mt-2 text-[11px] text-muted">
+          {stats.week === weekStartOf(today) && weekdayMon0(today) < 6 ? 'Diferencia con la semana pasada a estas alturas.' : 'Diferencia con la semana anterior.'}
+        </p>
+      )}
 
       <div className="grid grid-cols-7 gap-1" role="list" aria-label="Sesiones por día">
         {stats.days.map((kinds, i) => {
@@ -184,72 +206,116 @@ export function WeekHud({
   )
 }
 
-/** Barras de km por semana con puntos de sesiones (últimas 8 semanas). */
-export function WeeksChart({ points }: { points: WeekPoint[] }) {
-  const W = 300
-  const H = 96
-  const top = 14
-  const bottom = 16
-  const plotH = H - top - bottom
-  const maxKm = Math.max(5, ...points.map((p) => p.km))
-  const maxS = Math.max(3, ...points.map((p) => p.sessions))
-  const slot = W / points.length
-  const barW = Math.min(20, slot * 0.5)
-  const yKm = (v: number) => top + plotH * (1 - v / maxKm)
-  const yS = (v: number) => top + plotH * (1 - v / maxS)
-  const line = points.map((p, i) => `${slot * i + slot / 2},${yS(p.sessions)}`).join(' ')
+type Metric = 'minutes' | 'sessions' | 'km' | 'volume'
+const METRICS: { value: Metric; label: string }[] = [
+  { value: 'minutes', label: 'Tiempo' },
+  { value: 'sessions', label: 'Sesiones' },
+  { value: 'km', label: 'Km' },
+  { value: 'volume', label: 'Kilos' },
+]
+const METRIC_NAME: Record<Metric, string> = { minutes: 'entrenados', sessions: 'en total', km: 'corridos', volume: 'levantados' }
+const RANGES = [8, 26] as const
+
+/**
+ * Una magnitud cada vez (tiempo, sesiones, km o kilos): dos escalas en el mismo dibujo no se pueden comparar. Tiempo y
+ * sesiones van apilados por deporte. Tocar una semana la abre en el diario.
+ */
+export function WeeksChart({ points, selected, onWeek }: { points: WeekPoint[]; selected?: ISODate; onWeek?: (week: ISODate) => void }) {
+  const [metric, setMetric] = useState<Metric>('minutes')
+  const [range, setRange] = useState<number>(RANGES[0])
+  // Las semanas anteriores al primer entreno apuntado no son semanas a cero: ni se pintan ni bajan la media.
+  const start = points.findIndex((p) => p.sessions > 0)
+  const known = points.slice(Math.min(Math.max(0, start), Math.max(0, points.length - RANGES[0])))
+  const shown = known.slice(-range)
+  const last = points[points.length - 1]?.week
+  const short = (w: string) => `${Number(w.slice(8))}/${Number(w.slice(5, 7))}`
+  const sessions = (n: number) => `${n} ${n === 1 ? 'sesión' : 'sesiones'}`
+  /** Tiempo en horas: así las marcas del eje caen en horas redondas. */
+  const ofKind = (p: WeekPoint, k: WorkoutKind) => (metric === 'minutes' ? p.kinds[k].minutes / 60 : p.kinds[k].sessions)
+  const valueOf = (p: WeekPoint) => (metric === 'minutes' ? KINDS.reduce((a, k) => a + ofKind(p, k), 0) : p[metric])
+  const fmt = (v: number) => (metric === 'minutes' ? formatDuration(Math.round(v * 60)) : metric === 'km' ? `${formatKm(v)} km` : metric === 'volume' ? `${formatInt(Math.round(v))} kg` : formatNum(v, v % 1 ? 1 : 0))
+  // La semana en curso va a medias: no entra en la media.
+  const past = shown.slice(0, -1).filter((p) => start >= 0 && p.week >= points[start].week).map(valueOf)
+  const active = past.filter((v) => v > 0)
+  const avg = active.length >= 3 ? past.reduce((a, v) => a + v, 0) / past.length : null
+  const stacked = metric === 'minutes' || metric === 'sessions'
+  const every = shown.length > 8 ? 5 : 1
   return (
-    <section className="panel cut p-4">
-      <div className="mb-2 flex items-center justify-between">
+    <section className="panel cut flex flex-col gap-3 p-4">
+      <div className="flex items-center justify-between gap-2">
         <h2 className="hud text-[11px] text-muted">
-          <span className="text-accent">//</span> Últimas 8 semanas
+          <span className="text-accent">//</span> Por semanas
         </h2>
-        <span className="hud flex items-center gap-3 text-[9px] text-muted">
-          <span className="flex items-center gap-1">
-            <span className="h-2 w-2 bg-accent" /> km
-          </span>
-          <span className="flex items-center gap-1">
-            <span className="h-2 w-2 rounded-full bg-warning" /> sesiones
-          </span>
-        </span>
+        <div className="-my-2 flex" role="group" aria-label="Semanas que se ven">
+          {RANGES.filter((_, i) => i === 0 || known.length > RANGES[0]).map((r) => (
+            <button key={r} type="button" aria-pressed={range === r} onClick={() => setRange(r)} className={cx('press hud min-h-11 px-2 text-[10px]', range === r ? 'text-accent' : 'text-muted')}>
+              {r} sem
+            </button>
+          ))}
+        </div>
       </div>
-      <svg viewBox={`0 0 ${W} ${H}`} className="block h-auto w-full" role="img" aria-label="Km y sesiones de las últimas 8 semanas">
-        {points.map((p, i) => {
-          const cx = slot * i + slot / 2
-          const last = i === points.length - 1
-          return (
-            <g key={p.week}>
-              <title>{`Semana del ${p.week.slice(8)}/${p.week.slice(5, 7)}: ${formatKm(p.km)} km, ${p.sessions} ${p.sessions === 1 ? 'sesión' : 'sesiones'}`}</title>
-              {p.km > 0 ? (
-                <rect
-                  className="chart-bar"
-                  style={mi(i)}
-                  x={cx - barW / 2}
-                  y={yKm(p.km)}
-                  width={barW}
-                  height={top + plotH - yKm(p.km)}
-                  fill="var(--color-accent)"
-                  opacity={last ? 0.95 : 0.6}
-                />
-              ) : (
-                <rect x={cx - barW / 2} y={top + plotH - 2} width={barW} height={2} fill="var(--color-surface-2)" />
-              )}
-              {p.km > 0 && (
-                <text x={cx} y={yKm(p.km) - 3} textAnchor="middle" fontSize={8} fill="var(--color-muted)">
-                  {Math.round(p.km)}
-                </text>
-              )}
-              <text x={cx} y={H - 3} textAnchor="middle" fontSize={9} fill={last ? 'var(--color-accent)' : 'var(--color-muted)'}>
-                {Number(p.week.slice(8))}/{Number(p.week.slice(5, 7))}
-              </text>
-            </g>
-          )
-        })}
-        <polyline className="chart-line-reveal" points={line} fill="none" stroke="var(--color-warning)" strokeWidth={1.5} opacity={0.9} />
-        {points.map((p, i) => (
-          <circle key={p.week} className="chart-dot" style={mi(i)} cx={slot * i + slot / 2} cy={yS(p.sessions)} r={2.5} fill="var(--color-warning)" />
-        ))}
-      </svg>
+      <Segmented<Metric> label="Qué comparar" value={metric} options={METRICS} onChange={setMetric} />
+      <BarChart
+        name={METRIC_NAME[metric]}
+        label={`${METRICS.find((m) => m.value === metric)!.label} de las últimas ${shown.length} semanas`}
+        height={124}
+        floor={{ minutes: 1, sessions: 3, km: 5, volume: 1000 }[metric]}
+        fmt={fmt}
+        fmtTick={(v) => (metric === 'minutes' ? `${formatNum(v, v % 1 ? 1 : 0)} h` : metric === 'volume' ? `${formatNum(v / 1000, v % 1000 ? 1 : 0)} t` : formatNum(v))}
+        color={metric === 'km' ? KIND_COLOR.run : KIND_COLOR.strength}
+        refs={avg !== null ? [{ y: avg }] : []}
+        onPick={onWeek}
+        bars={shown.map((p, i) => ({
+          key: p.week,
+          title: p.week === last ? 'Semana en curso' : `Semana del ${p.week.slice(8)}/${p.week.slice(5, 7)}`,
+          value: valueOf(p),
+          strong: p.week === (selected ?? last),
+          tick: (shown.length - 1 - i) % every === 0 ? short(p.week) : undefined,
+          parts: stacked ? KINDS.map((k) => ({ key: k, label: KIND_LABEL[k].toLowerCase(), value: ofKind(p, k), color: KIND_COLOR[k] })) : undefined,
+          extra: metric === 'sessions' ? [] : [{ label: '', value: sessions(p.sessions) }],
+        }))}
+      />
+      {stacked && (
+        <ShareBar
+          label="Reparto por deporte"
+          items={KINDS.map((k) => {
+            const v = shown.reduce((a, p) => a + ofKind(p, k), 0)
+            return { key: k, label: KIND_LABEL[k], value: v, color: KIND_COLOR[k], detail: fmt(v) }
+          }).filter((x) => x.value > 0)}
+        />
+      )}
+      <p className="text-[11px] text-muted">
+        {avg !== null && `- - Media: ${fmt(avg)} por semana. `}
+        {onWeek && 'Toca una semana para ver sus sesiones.'}
+      </p>
+    </section>
+  )
+}
+
+/** Constancia: cada día de los últimos meses, más encendido cuanto más entrenaste. */
+export function TrainingCalendar({ workouts, today, onDay }: { workouts: readonly Workout[]; today: ISODate; onDay: (day: ISODate) => void }) {
+  const days = useMemo(() => dailyMinutes(workouts, today, 16 * 7 + weekdayMon0(today) + 1), [workouts, today])
+  const by = useMemo(() => new Map(days.map((d) => [d.date, d])), [days])
+  const known = days.filter((d) => d.value !== null)
+  const trained = known.filter((d) => d.items.length).length
+  if (!trained) return null
+  return (
+    <section className="panel cut flex flex-col gap-3 p-4">
+      <h2 className="hud text-[11px] text-muted">
+        <span className="text-accent">//</span> Constancia
+      </h2>
+      <CalendarHeat
+        days={days}
+        label="Calendario de entrenos"
+        text={(date) => {
+          const d = by.get(date)
+          if (!d || d.value === null) return 'aún sin registros'
+          if (!d.items.length) return 'descanso'
+          return `${d.items.map((w) => w.title || KIND_LABEL[w.kind]).join(' + ')}${d.value ? `, ${formatDuration(d.value)}` : ''}`
+        }}
+        idle={`${trained} de ${known.length} días con entreno, ${formatNum((trained / known.length) * 7, 1)} por semana. Toca un día para abrirlo.`}
+        onPick={onDay}
+      />
     </section>
   )
 }

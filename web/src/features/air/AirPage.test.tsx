@@ -201,6 +201,6 @@ describe('paneles sueltos', () => {
   it('perfil por horas: cada hora del eje en su propio rótulo y el pico con punto de millar', () => {
     render(<HourProfile hours={Array.from({ length: 24 }, (_, h) => (h === 7 ? 1240 : 700))} />)
     for (const h of ['00', '06', '12', '18', '23']) expect(screen.getByText(h)).toBeInTheDocument()
-    expect(screen.getByText(/07:00 →/)).toHaveTextContent('07:00 → 1.240 ppm (pico)')
+    expect(screen.getByText(/^Pico: 07:00/)).toHaveTextContent('Pico: 07:00, 1.240 ppm')
   })
 })

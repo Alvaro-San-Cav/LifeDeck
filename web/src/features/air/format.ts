@@ -2,10 +2,10 @@
 import type { Co2Band } from './analysis'
 
 export const BAND_COLOR: Record<Co2Band, string> = {
-  good: 'var(--color-success)',
-  ok: 'var(--color-accent)',
-  stuffy: 'var(--color-warning)',
-  bad: 'var(--color-danger)',
+  good: 'var(--level-1)',
+  ok: 'var(--level-2)',
+  stuffy: 'var(--level-3)',
+  bad: 'var(--level-4)',
 }
 
 /** Diferencia con signo, ya redondeada: «+12», «−3» (signo menos de verdad) y «0» sin signo (nunca «-0» ni «+0»). */

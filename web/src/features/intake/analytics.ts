@@ -206,3 +206,46 @@ const p2 = (n: number) => String(n).padStart(2, '0')
 /** Minutos desde las 00:00 → «08:30». */
 export const fmtMinute = (m: number) => `${p2(Math.floor(Math.round(m) / 60) % 24)}:${p2(Math.round(m) % 60)}`
 export const fmtPct = (r: number) => `${Math.round(r * 100)} %`
+
+// ── Histórico por tipo ───────────────────────────────────────────────────────
+
+export interface HistoryDay {
+  date: string
+  /** Dosis (mg, g) o tomas, según la sustancia. null = antes del primer registro: aún no se apuntaba, no es un cero. */
+  value: number | null
+  parts: { kind: string; value: number; count: number }[]
+}
+
+/** Lo tomado cada día repartido por tipo, y los tipos de más a menos en toda la ventana. */
+export function kindHistory(logs: readonly IntakeLog[], s: Substance, today: string, days: number): { days: HistoryDay[]; kinds: { kind: string; value: number; count: number }[] } {
+  const own = logs.flatMap((l) => {
+    const date = l.substance === s ? localDateOf(l.taken_at) : null
+    return date && date <= today ? [{ date, kind: l.kind, value: valueOf(l) }] : []
+  })
+  const first = own.reduce<string | null>((m, l) => (!m || l.date < m ? l.date : m), null)
+  const from = addDays(today, -(days - 1))
+  const list: HistoryDay[] = Array.from({ length: days }, (_, i) => {
+    const date = addDays(from, i)
+    return { date, value: first && date >= first ? 0 : null, parts: [] }
+  })
+  const by = new Map(list.map((d) => [d.date, d]))
+  const kinds = new Map<string, { kind: string; value: number; count: number }>()
+  const add = (xs: { kind: string; value: number; count: number }[], kind: string) => {
+    let x = xs.find((p) => p.kind === kind)
+    if (!x) xs.push((x = { kind, value: 0, count: 0 }))
+    return x
+  }
+  for (const l of own) {
+    const d = by.get(l.date)
+    if (!d) continue
+    d.value = (d.value ?? 0) + l.value
+    const p = add(d.parts, l.kind)
+    p.value += l.value
+    p.count++
+    const k = kinds.get(l.kind) ?? { kind: l.kind, value: 0, count: 0 }
+    k.value += l.value
+    k.count++
+    kinds.set(l.kind, k)
+  }
+  return { days: list, kinds: [...kinds.values()].sort((a, b) => b.value - a.value || a.kind.localeCompare(b.kind)) }
+}

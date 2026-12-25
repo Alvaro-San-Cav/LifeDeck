@@ -7,9 +7,9 @@ export const SOURCES: readonly Src[] = ['youtube', 'netflix', 'spotify']
 export const SRC_LABEL: Record<Src, string> = { youtube: 'YouTube', netflix: 'Netflix', spotify: 'Spotify' }
 /** Colores fijos por fuente (mismo orden en todas las gráficas). */
 export const SRC_COLOR: Record<Src, string> = {
-  youtube: 'var(--color-accent)',
-  netflix: 'var(--color-danger)',
-  spotify: 'var(--color-success)',
+  youtube: 'var(--chart-3)',
+  netflix: 'var(--chart-4)',
+  spotify: 'var(--chart-1)',
 }
 /** Pantalla = lo que miras; Spotify es escucha (a menudo de fondo) y se cuenta aparte. */
 export const SCREEN: readonly Src[] = ['youtube', 'netflix']

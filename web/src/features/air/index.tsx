@@ -450,7 +450,7 @@ export function AirPage() {
 function Legend() {
   return (
     <span className="flex items-center gap-2 text-[10px] text-subtle">
-      <span className="inline-block h-2 w-3 bg-accent-2/30" aria-hidden /> noche
+      <span className="inline-block h-2 w-3" style={{ background: 'var(--chart-5)' }} aria-hidden /> noche
       <span className="inline-block h-[3px] w-3 bg-subtle" aria-hidden /> fuera de casa
     </span>
   )

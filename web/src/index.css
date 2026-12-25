@@ -32,6 +32,18 @@
   --color-warning: #b58900;
   --color-danger: #d1155a;
   --glow: 0 0 0 transparent;
+  /* Categorías en gráficas (tipos de entreno, clases de activo, relevancia): siempre en este orden y sin depender del
+     acento elegido, que si no coincide con aviso o éxito. Distinguibles con daltonismo en claro y en oscuro. */
+  --chart-1: #0a8f3c;
+  --chart-2: #2f6fe0;
+  --chart-3: #b57a00;
+  --chart-4: #d1155a;
+  --chart-5: #8344d6;
+  /* Niveles ordenados de bueno a malo (CO2): cuatro pasos que se distinguen con cualquier acento. */
+  --level-1: #00875a;
+  --level-2: #667a00;
+  --level-3: #b85c00;
+  --level-4: #d1155a;
 
   --font-sans: 'Chakra Petch', -apple-system, BlinkMacSystemFont, system-ui, 'Segoe UI', Roboto, sans-serif;
   --font-display: 'Chakra Petch', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
@@ -63,6 +75,15 @@
   --color-danger: #ff2a6d;
   --glow: 0 0 12px rgb(var(--acc-rgb) / 0.45);
   --acc-rgb: 0 240 255;
+  --chart-1: #1fb255;
+  --chart-2: #4a8dff;
+  --chart-3: #c98f00;
+  --chart-4: #f0457a;
+  --chart-5: #a970ff;
+  --level-1: #12c98a;
+  --level-2: #b6d94c;
+  --level-3: #ff9d2e;
+  --level-4: #ff2a6d;
   color-scheme: dark;
 }
 
@@ -1136,6 +1157,164 @@ a.press,
 }
 :root[data-motion='reduced'] .chart-scan::after {
   display: none;
+}
+
+/* La gráfica aún no ha entrado en pantalla: su animación espera en el primer fotograma (components/chart). */
+.chart-wait * ,
+.chart-wait *::after {
+  animation-play-state: paused !important;
+}
+.chart-plot {
+  /* El dedo en horizontal lee la gráfica; en vertical sigue desplazando la página. */
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.chart-axis {
+  font: 500 10px/1.2 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-muted);
+}
+/* Rótulos dentro del dibujo, con halo del color del panel para leerse sobre la línea. */
+.chart-note {
+  font: 500 10px/1 var(--font-mono);
+  fill: var(--color-muted);
+  stroke: var(--color-surface);
+  stroke-width: 3px;
+  paint-order: stroke;
+  stroke-linejoin: round;
+}
+.chart-note.is-strong {
+  fill: var(--color-text);
+}
+/* Filo de la barra: aparece cuando la barra ha terminado de subir. */
+.chart-cap {
+  animation: fade-in 240ms ease-out both;
+  animation-delay: calc(320ms + min(calc(var(--i, 0) * 16ms), 320ms));
+}
+/* Último dato: dos ondas al llegar y se queda quieto. */
+.chart-ping {
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0;
+  animation: chart-ping 1s var(--ease-out-soft) 700ms 2;
+}
+@keyframes chart-ping {
+  from {
+    opacity: 0.7;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: scale(4);
+  }
+}
+/* Cursor de lectura: se desliza de un dato a otro. */
+.chart-cursor {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0;
+  pointer-events: none;
+  transition: transform 90ms var(--ease-out-soft);
+}
+.chart-cursor::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 -0.5px;
+  width: 1px;
+  background: linear-gradient(180deg, transparent, var(--color-text) 12%, var(--color-text) 88%, transparent);
+  opacity: 0.55;
+}
+.chart-cursor.is-bare::before {
+  content: none;
+}
+.chart-cursor i {
+  position: absolute;
+  left: -5px;
+  width: 10px;
+  height: 10px;
+  margin-top: -5px;
+  border-radius: 50%;
+  border: 2px solid var(--color-surface);
+  transition: top 90ms var(--ease-out-soft);
+}
+.chart-range {
+  position: absolute;
+  inset-block: 0;
+  pointer-events: none;
+  background: rgb(var(--acc-rgb) / 0.12);
+  box-shadow:
+    inset 1px 0 rgb(var(--acc-rgb) / 0.6),
+    inset -1px 0 rgb(var(--acc-rgb) / 0.6);
+}
+.chart-tip {
+  position: absolute;
+  top: 2px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: max-content;
+  max-width: min(64%, 260px);
+  padding: 7px 10px 8px;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--color-surface-2) 94%, transparent);
+  box-shadow: inset 0 0 0 1px rgb(var(--acc-rgb) / 0.45);
+  font-size: 11px;
+  line-height: 1.25;
+  color: var(--color-muted);
+  animation: fade-in 110ms ease-out;
+}
+.chart-tip-title {
+  font: 600 10px/1.2 var(--font-mono);
+  color: var(--color-muted);
+}
+.chart-tip-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.chart-tip-row i {
+  align-self: center;
+  flex: none;
+  width: 10px;
+}
+.chart-tip-row b {
+  font: 600 13px/1.2 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--color-text);
+}
+.chart-tip-note {
+  color: var(--color-muted);
+}
+
+/* Anillo de nota: el arco se llena desde cero y se desliza si la nota cambia. */
+.ring-fill {
+  animation: ring-fill 900ms var(--ease-out-soft) backwards;
+  transition: stroke-dasharray 500ms var(--ease-out-soft);
+}
+@keyframes ring-fill {
+  from {
+    stroke-dasharray: 0 var(--len);
+  }
+}
+/* Partes de un reparto (ShareBar). */
+.chart-share {
+  transition: opacity 160ms ease-out;
+}
+
+/* Marca deslizante de Segmented. */
+.seg-thumb {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--color-accent) 16%, transparent);
+  transition:
+    transform 260ms var(--ease-out-soft),
+    width 260ms var(--ease-out-soft);
 }
 
 /* Iconos de Lucide con el trazo del HUD: puntas rectas y esquinas en inglete, como hudIcons. */

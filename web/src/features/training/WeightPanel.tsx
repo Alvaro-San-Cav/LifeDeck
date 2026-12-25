@@ -1,5 +1,6 @@
 // Entreno · Rendimiento: peso corporal. Pesajes de Garmin (báscula o manuales en Connect) y a mano.
 import { useMemo, useState } from 'react'
+import { LineChart } from '../../components/chart'
 import { Button, Input, Segmented, cx } from '../../components/ui'
 import { addDays } from '../../lib/dates'
 import type { ISODate } from '../../types/db'
@@ -18,32 +19,36 @@ const RANGES: { value: Range; label: string }[] = [
   { value: 'all', label: 'Todo' },
 ]
 
+const ms = (d: string) => Date.parse(`${d}T12:00:00`)
+const dayMonth = (x: number) => new Date(x).toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: '2-digit' }).replaceAll('.', '')
+
+/** La media de 7 días manda (el agua y la cena mueven cada pesaje); los pesajes sueltos van de fondo. */
 function Chart({ points }: { points: readonly BodyWeight[] }) {
-  const avg = useMemo(() => movingAvg(points), [points])
+  const series = useMemo(
+    () => [
+      { label: 'media 7 días', color: 'var(--color-accent)', area: true, pts: movingAvg(points).map((p) => ({ x: ms(p.date), y: p.value })) },
+      { label: 'pesaje', color: 'var(--color-muted)', scatter: true, pts: points.map((p) => ({ x: ms(p.date), y: p.weight_kg })) },
+    ],
+    [points],
+  )
   if (points.length < 2) return null
-  const W = 300
-  const H = 90
   const vs = points.map((p) => p.weight_kg)
-  const lo = Math.min(...vs) - 0.5
-  const hi = Math.max(...vs) + 0.5
-  const t0 = Date.parse(points[0].date)
-  const t1 = Date.parse(points[points.length - 1].date)
-  const x = (d: string) => ((Date.parse(d) - t0) / Math.max(1, t1 - t0)) * W
-  const y = (v: number) => H - 4 - ((v - lo) / (hi - lo)) * (H - 8)
-  const line = avg.map((p, i) => `${i ? 'L' : 'M'}${x(p.date).toFixed(1)},${y(p.value).toFixed(1)}`).join(' ')
   return (
-    <figure className="m-0 chart-scan">
-      <svg viewBox={`0 0 ${W} ${H}`} className="chart-line-reveal block h-auto w-full" role="img" aria-label={`Peso de ${fmt(vs[0])} a ${fmt(vs[vs.length - 1])} kg`}>
-        {points.length <= 200 &&
-          points.map((p) => <circle key={p.date} cx={x(p.date)} cy={y(p.weight_kg)} r={1.6} fill="var(--color-subtle)" opacity={0.6} />)}
-        <path d={line} fill="none" stroke="var(--color-accent)" strokeWidth={1.8} />
-      </svg>
-      <figcaption className="mt-1 flex justify-between text-[11px] text-subtle">
-        <span>{shortDate(points[0].date)}</span>
-        <span>
-          mín. {fmt(Math.min(...vs))} · máx. {fmt(Math.max(...vs))} kg
+    <figure className="m-0">
+      <LineChart
+        series={series}
+        height={128}
+        label={`Peso de ${fmt(vs[0])} a ${fmt(vs[vs.length - 1])} kg`}
+        fmt={(v) => `${fmt(v)} kg`}
+        fmtTick={(v) => fmt(v, v % 1 ? 1 : 0)}
+        fmtX={dayMonth}
+        compare={(a, b) => `${formatSigned(Math.round((b - a) * 10) / 10, 1)} kg`}
+      />
+      <figcaption className="mt-1.5 flex justify-between text-[11px] text-muted">
+        <span>Línea: media de 7 días · puntos: pesajes</span>
+        <span className="font-mono">
+          {fmt(Math.min(...vs))}–{fmt(Math.max(...vs))} kg
         </span>
-        <span>{shortDate(points[points.length - 1].date)}</span>
       </figcaption>
     </figure>
   )
